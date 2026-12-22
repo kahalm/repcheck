@@ -482,6 +482,11 @@
     return !!analysis && (analysis.code === 'no_repertoire' || analysis.repertoireFileCount === 0);
   }
 
+  // Es gibt markierte Repertoires, aber keines der Farbe, die der Nutzer in der Partie hatte (nur wenn die Anfrage Spieler nennt).
+  function isNoRepertoireForColor(analysis) {
+    return !!analysis && analysis.code === 'no_repertoire_for_color';
+  }
+
   // GET /api/extension/repertoires — ohne `all` nur die für die Prüfung markierten Eröffnungs-Repertoires (wie bisher),
   // mit `all` (RookHub ≥ 1.179.0) ALLE eigenen Eröffnungs-Repertoires samt useForExtension. Ältere Server ignorieren
   // all=true und liefern nur die markierten. Wirft bei Fehlern (responseError).
@@ -724,7 +729,7 @@
     clientLabel, createGuest, ensureImportConfig, mergeGuest, pgnFormat, pgnFileName, fetchCoursePgn, saveTextFile,
     isNoReceiver, sendWithWake, WAKE_RETRY_MS, isTransient, sendRetrying, TRANSIENT_RETRY_MS,
     COURSE_PART_BYTES, COURSE_MAX_PARTS, utf8Length, splitCoursePgn, sha256Hex, courseImport, PART_RETRY_MS,
-    AUTO_USE_KEY, readAutoUseForExtension, withUseForExtension, sendAuthed, isNoRepertoire, fetchRepertoires,
+    AUTO_USE_KEY, readAutoUseForExtension, withUseForExtension, sendAuthed, isNoRepertoire, isNoRepertoireForColor, fetchRepertoires,
     setUseForExtension, INSTALL_ID_KEY, INSTALL_REPORTED_KEY, newInstallId, ensureInstallId, browserKey, reportInstallOnce,
     installReportKey,
   };

@@ -61,11 +61,14 @@
   }
 
   // POST /api/extension/analyze-game. Antwort:
-  // { deviation, gaps, inRepertoire, fenBeforeDeviation, repertoireFileCount, illegalMoveAt }.
+  // { deviation, gaps, inRepertoire, fenBeforeDeviation, repertoireFileCount, illegalMoveAt, code, reason }.
+  // reason (v1.95.0): 'repertoire_end' | 'own_deviation' | 'opponent_deviation' | null; aeltere RookHub schicken das Feld nicht.
+  // options.players = { source, white, black } (v1.94.0): daraus leitet RookHub die gespielte Farbe ab; aeltere RookHub
+  // ignorieren die Felder und vergleichen mit allen Repertoires.
   async function rookhubAnalyzeGame(cfg, moves, options) {
     if (!cfg || !cfg.url || !cfg.token) throw new Error(t('err.urlTokenMissing'));
     const resp = await authed(cfg, '/api/extension/analyze-game', {
-      body: { moves: moves || [], kind: 'Opening', refresh: !!(options && options.refresh) },
+      body: { moves: moves || [], kind: 'Opening', refresh: !!(options && options.refresh), ...((options && options.players) || {}) },
     });
     if (!resp.ok) throw httpError(resp);
     return resp.body;

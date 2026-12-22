@@ -57,8 +57,8 @@
   const {
     rookhubAnalyzeGame, rookhubSaveGame, rookhubKnownGames, rookhubAnalyzeSavedGame, buildShareLink,
   } = C.rookhubApi;
-  const { getGameMeta, fetchChessComHeaders, fetchLichessGame } = C.gameMeta;
-  const { DEVIATION_CLASS, GAP_CLASS, IN_REP_CLASS, PANEL_ID, injectStyles } = C.styles;
+  const { getGameMeta, getGamePlayers, fetchChessComHeaders, fetchLichessGame } = C.gameMeta;
+  const { DEVIATION_CLASS, NEUTRAL_CLASS, GAP_CLASS, IN_REP_CLASS, PANEL_ID, injectStyles } = C.styles;
   const { OVERVIEW_SWEEP_MS, syncOverviewGames } = C.overview;
   const { analyzeGame, fenBeforeMove, ensurePositionSet, loadRepertoireFromDir } = C.localRepertoire;
   const { rcApplyLang, togglePanel } = C.panel;
@@ -164,7 +164,12 @@
     }
   }
 
-  function highlightDeviation(index, gaps, inRepertoire) {
+  // Gruende von analyze-game, die kein eigener Fehler sind (v1.95.0, kahalm/rookhub#4): neutral markiert, der Hinweis steht
+  // im title des Zuges. Jeder andere Wert, auch keiner (aeltere RookHub, lokales Set), ist eine Abweichung wie bisher.
+  const NEUTRAL_REASONS = { repertoire_end: 'check.repertoireEnd', opponent_deviation: 'check.opponentDeviation' };
+
+  function highlightDeviation(index, gaps, inRepertoire, reason) {
+    document.querySelectorAll(`.${NEUTRAL_CLASS}`).forEach(el => { el.classList.remove(NEUTRAL_CLASS); el.removeAttribute('title'); });
     document.querySelectorAll(`.${DEVIATION_CLASS}`).forEach(el => el.classList.remove(DEVIATION_CLASS));
     document.querySelectorAll(`.${GAP_CLASS}`).forEach(el => el.classList.remove(GAP_CLASS));
     document.querySelectorAll(`.${IN_REP_CLASS}`).forEach(el => el.classList.remove(IN_REP_CLASS));
@@ -186,7 +191,9 @@
       }
     }
     if (index >= 0 && index < nodes.length) {
-      nodes[index].classList.add(DEVIATION_CLASS);
+      const hint = NEUTRAL_REASONS[reason];
+      nodes[index].classList.add(hint ? NEUTRAL_CLASS : DEVIATION_CLASS);
+      if (hint) nodes[index].setAttribute('title', t(hint));
       nodes[index].scrollIntoView({ behavior: 'smooth', block: 'center' });
     }
   }
@@ -222,7 +229,7 @@
     lastDeviationFen = analysis.fenBeforeDeviation
       || (deviationIdx >= 0 ? fenBeforeMove(gameMoves, deviationIdx) : null);
 
-    highlightDeviation(deviationIdx >= 0 ? deviationIdx : -1, gaps, inRepertoire);
+    highlightDeviation(deviationIdx >= 0 ? deviationIdx : -1, gaps, inRepertoire, analysis.reason);
     syncChessableButton();
     syncSaveButton();
   }
@@ -242,7 +249,9 @@
     const cfg = await loadRookhubConfig().catch(() => null);
     if (cfg && cfg.url && cfg.token) {
       try {
-        const analysis = await rookhubAnalyzeGame(cfg, gameMoves);
+        // Ein Gastprofil hat keine Plattform-Namen, die Spieler nuetzen dort nichts: gar nicht erst holen und senden.
+        const players = cfg.guest ? null : await getGamePlayers();
+        const analysis = await rookhubAnalyzeGame(cfg, gameMoves, { players });
         // Leerzustand (v1.85.0): kein für die Prüfung markiertes Repertoire (code 'no_repertoire', ältere RookHub:
         // repertoireFileCount 0). Ein lokales Set greift dann wie bisher; sonst statt des ✗ eine bleibende Karte mit
         // den Wegen zu einem Repertoire (Popup). Kein Netz, kein Token, sonstige Fehler bleiben beim ✗-Tooltip.
@@ -251,6 +260,11 @@
         } else {
           hideNoRepertoireCard();
           renderAnalysis(gameMoves, analysis);
+          // Kein markiertes Repertoire der gespielten Farbe (v1.94.0): es wurde nichts verglichen — ohne Hinweis saehe das
+          // aus wie „keine Abweichung". Auch kein Rueckfall aufs lokale Set, das kennt keine Farben.
+          if (self.RepCheckRookhub && self.RepCheckRookhub.isNoRepertoireForColor(analysis)) {
+            flagCheckFailed(t('check.noRepertoireForColor'));
+          }
           return;
         }
       } catch (e) {

@@ -262,11 +262,27 @@
     return meta;
   }
 
+  // Spieler der gezeigten Partie fuer die Pruefung (v1.94.0): RookHub vergleicht sie mit den Plattform-Namen im Profil und
+  // prueft dann nur gegen Repertoires der gespielten Farbe. Nur bei einer echten Partie-Adresse (externalId) — auf dem
+  // Analysebrett und in Studien stehen keine verlaesslichen Namen. null = unbekannt; auch, wenn die Plattform nicht binnen
+  // `waitMs` antwortet: die Pruefung wartet nicht laenger und laeuft dann ohne Farbe.
+  const PLAYERS_WAIT_MS = 3000;
+  async function getGamePlayers(waitMs = PLAYERS_WAIT_MS) {
+    let timer = null;
+    const meta = await Promise.race([
+      getGameMeta().catch(() => null),
+      new Promise((resolve) => { timer = setTimeout(() => resolve(null), waitMs); }),
+    ]);
+    clearTimeout(timer);
+    if (!meta || !meta.externalId || !meta.white || !meta.black) return null;
+    return { source: meta.source, white: meta.white, black: meta.black };
+  }
+
   // ─── Export ──────────────────────────────────────────────────────────
   (self.RepCheckContent = self.RepCheckContent || {}).gameMeta = {
     init(deps) { ({ getAdapter, detectSiteKey, getGameMoves } = deps); },
     getGameResult, parseElo, splitNameElo, parsePlayersFromMeta,
     fetchChessComHeaders, fetchChessComHeadersOnce, fetchLichessGame, fetchLichessGameOnce,
-    fetchLichessChapter, fetchLichessChapterOnce, getGameMeta,
+    fetchLichessChapter, fetchLichessChapterOnce, getGameMeta, getGamePlayers,
   };
 })();

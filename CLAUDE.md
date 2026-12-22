@@ -717,14 +717,22 @@ Servermeldung roh.
 - Test: `test/token-lifecycle.test.js` (Worker als Ganzes in einer vm, „Trennen" mit dem echten Client).
 
 ### Verhalten
-- **Pro Review-Page** ein `POST /api/extension/analyze-game` mit `{ moves, kind, refresh }`. Antwort: `{ deviation, gaps, inRepertoire, fenBeforeDeviation, repertoireFileCount, illegalMoveAt }`. Der Move-Cache (`lastGameMovesKey`) verhindert Redundanz-Requests, wenn sich die Zugliste nicht aendert.
+- **Pro Review-Page** ein `POST /api/extension/analyze-game` mit `{ moves, kind, refresh, source?, white?, black? }`. Antwort: `{ deviation, gaps, inRepertoire, fenBeforeDeviation, repertoireFileCount, illegalMoveAt, code?, reason? }`. Der Move-Cache (`lastGameMovesKey`) verhindert Redundanz-Requests, wenn sich die Zugliste nicht aendert.
+- **Gespielte Farbe** (v1.94.0, braucht eine RookHub mit der Lösung zu kahalm/rookhub#2): die Prüfung schickt Plattform und beide Spielernamen mit
+  (`getGamePlayers` in `content/game-meta.js`), RookHub vergleicht sie mit den Plattform-Namen im Profil und prüft nur Repertoires dieser Farbe.
+  Nur bei echter Partie-Adresse (`externalId`) und nur mit Konto, nicht mit Gastprofil (es hat keine Plattform-Namen). Antwortet die Plattform nicht
+  binnen 3 s, läuft die Prüfung ohne Namen — dann und auf älteren RookHub zählen alle Repertoires wie bisher. `code: 'no_repertoire_for_color'`
+  (nichts verglichen) → ✗ mit `check.noRepertoireForColor`, kein Rückfall aufs lokale Set. Tests: `test/spielfarbe.test.js`, `test/check-feedback.test.js`.
+- **Grund der Abweichung** (v1.95.0, braucht eine RookHub mit der Lösung zu kahalm/rookhub#4): `reason` sagt, warum die Partie bei `deviation` das
+  Repertoire verlässt. `repertoire_end` und `opponent_deviation` markiert `highlightDeviation` neutral (`NEUTRAL_CLASS`) mit Hinweis im `title` des
+  Zuges, alles andere (`own_deviation`, `null`, ältere RookHub, lokales Set) wie bisher als Abweichung. Test: `test/abweichungsgrund.test.js`.
 - **„Aktualisieren"** im Panel sendet `refresh: true` und invalidiert damit den serverseitigen Positions-Set-Cache.
 - **Auth**: jeder Request schickt `Authorization: Bearer rkh_…`. Bei 401 wird der Fehler im Status-Text des Panels gezeigt bzw. bei der ♟-Prüfung als ✗ mit Grund am Knopf; der Token bleibt gespeichert (User muss ihn aktiv im Popup neu eintragen bzw. neu verbinden).
 - **Offline-Fallback**: schlaegt der Server-Call fehl und ein lokales Position-Set aus einer frueheren Session liegt im IDB-Cache (`positionSet`-Key), wird darauf zurueckgegriffen. Ansonsten Fehler-Banner.
 - **Lokaler Modus**: ohne RookHub-Config funktioniert der lokale Folder-/PGN-Mechanismus genauso wie vor 1.3.0 — Position-Set wird vollstaendig im Browser gebaut, persistiert im IDB-Store `rookhub/positionSet`.
 
 ### Endpoints (Server-Seite)
-- `POST /api/extension/analyze-game` → Body `{ moves: string[], kind?: "Opening"|…, refresh?: bool }` → Response wie oben. Max. 600 plies.
+- `POST /api/extension/analyze-game` → Body `{ moves: string[], kind?: "Opening"|…, refresh?: bool, source?, white?, black? }` → Response wie oben. Max. 600 plies.
 - `GET /api/extension/repertoires?kind=opening` → `[{ id, name, fileCount, kind, totalSizeBytes, chessableCourseId, useForExtension }]` — nur die für die Prüfung markierten (Popup-Status, Kursart auf chessable.com); mit `all=true` (RookHub ≥ 1.179.0) alle eigenen (Leerzustand im Popup)
 - `PUT /api/extension/repertoires/{id}/use-for-extension` `{ useForExtension }` → `{ id, useForExtension }` (RookHub ≥ 1.179.0, 404 = nicht eigenes Repertoire); Server verwirft den Positions-Cache
 - `analyze-game` antwortet ab RookHub 1.179.0 mit `code: 'no_repertoire'` (HTTP 200), wenn nichts markiert ist

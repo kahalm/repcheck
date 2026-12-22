@@ -26,9 +26,9 @@ const Rookhub = require('../extension/lib/rookhub-client.js');
 const t = (key, params) => rcTranslate('de', key, params);
 
 function aufbau({ moves = ['e4', 'c5'], cfg = { url: 'https://rookhub.example/', token: 'rkh_x' },
-  antwort = { status: 401, ok: false }, lokal = null } = {}) {
+  antwort = { status: 401, ok: false }, lokal = null, spieler = null } = {}) {
   const knopf = { id: 'repcheck-floating', textContent: '♟', title: t('tools.check') };
-  const ruf = { markiert: [], timer: [], proxy: [], karte: 0, karteWeg: 0 };
+  const ruf = { markiert: [], timer: [], proxy: [], karte: 0, karteWeg: 0, spieler: 0 };
   const stubs = {
     t,
     document: { getElementById: (id) => (id === 'repcheck-floating' ? knopf : null) },
@@ -37,6 +37,7 @@ function aufbau({ moves = ['e4', 'c5'], cfg = { url: 'https://rookhub.example/',
     getGameMoves: () => moves,
     lastGameMovesKey: '',
     loadRookhubConfig: async () => cfg,
+    getGamePlayers: async () => { ruf.spieler++; return spieler; },
     rookhubProxy: async (req) => { ruf.proxy.push(req); return typeof antwort === 'function' ? antwort(req) : antwort; },
     self: { RepCheckRookhub: Rookhub },
     chrome: { storage: { local: { get: (k, cb) => cb({}), set: (o, cb) => cb && cb(), remove: (k, cb) => cb && cb() } } },
@@ -170,6 +171,52 @@ test('Erfolg: Markierung in der Zugliste, der Knopf bleibt ♟', async () => {
   await api.runCheck();
   assert.strictEqual(knopf.textContent, '♟');
   assert.strictEqual(knopf.title, t('tools.check'));
-  assert.deepStrictEqual(ruf.markiert, [[-1, [3], [0, 1]]]);
+  assert.deepStrictEqual(ruf.markiert, [[-1, [3], [0, 1], undefined]]);
   assert.strictEqual(ruf.timer.length, 0);
 });
+
+test('der Grund der Abweichung geht an die Markierung, der Knopf bleibt ♟', async () => {
+  const { api, knopf, ruf } = aufbau({
+    antwort: { status: 200, ok: true, body: { deviation: 1, gaps: [], inRepertoire: [0], repertoireFileCount: 1, reason: 'repertoire_end' } },
+  });
+  await api.runCheck();
+  assert.deepStrictEqual(ruf.markiert, [[1, [], [0], 'repertoire_end']]);
+  assert.strictEqual(knopf.textContent, '♟');
+});
+
+// ─── Gespielte Farbe (v1.94.0, kahalm/rookhub#2) ─────────────────────────────
+const SPIELER = { source: 'lichess', white: 'Weissname', black: 'Schwarzname' };
+const OK = { status: 200, ok: true, body: { deviation: -1, gaps: [], inRepertoire: [0], repertoireFileCount: 2 } };
+const gesendet = (ruf) => { const b = ruf.proxy[0].body; return typeof b === 'string' ? JSON.parse(b) : b; };
+
+test('Prüfung mit Konto: Plattform und Spielernamen gehen mit', async () => {
+  const { api, ruf } = aufbau({ spieler: SPIELER, antwort: OK });
+  await api.runCheck();
+  assert.deepStrictEqual(gesendet(ruf), { moves: ['e4', 'c5'], kind: 'Opening', refresh: false, ...SPIELER });
+});
+
+test('Spieler unbekannt: Anfrage wie bisher, ohne Namensfelder', async () => {
+  const { api, ruf } = aufbau({ antwort: OK });
+  await api.runCheck();
+  assert.deepStrictEqual(gesendet(ruf), { moves: ['e4', 'c5'], kind: 'Opening', refresh: false });
+  assert.strictEqual(ruf.markiert.length, 1);
+});
+
+test('Gastprofil: Spieler werden weder geholt noch gesendet', async () => {
+  const { api, ruf } = aufbau({ cfg: { url: 'https://rookhub.example', token: 'rkh_g', guest: true }, spieler: SPIELER, antwort: OK });
+  await api.runCheck();
+  assert.strictEqual(ruf.spieler, 0);
+  assert.ok(!('white' in gesendet(ruf)));
+});
+
+for (const lokal of [null, new Set(['x'])]) {
+  test('kein Repertoire der gespielten Farbe' + (lokal ? ' (lokales Set vorhanden)' : '') + ': ✗ mit Grund, alte Markierung weg', async () => {
+    const { api, knopf, ruf } = aufbau({ spieler: SPIELER, lokal,
+      antwort: { status: 200, ok: true, body: { code: 'no_repertoire_for_color', deviation: -1, gaps: [], inRepertoire: [], repertoireFileCount: 1 } } });
+    await api.runCheck();
+    assert.strictEqual(knopf.textContent, '✗');
+    assert.strictEqual(knopf.title, t('check.noRepertoireForColor'));
+    assert.deepStrictEqual(ruf.markiert, [[-1, [], [], undefined]]);
+    assert.strictEqual(ruf.karte, 0);
+  });
+}

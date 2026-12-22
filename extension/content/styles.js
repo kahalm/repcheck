@@ -13,6 +13,7 @@
 
   // ─── Constants ───────────────────────────────────────────────────────
   const DEVIATION_CLASS = 'repcheck-deviation';
+  const NEUTRAL_CLASS = 'repcheck-neutral';
   const GAP_CLASS = 'repcheck-gap';
   const IN_REP_CLASS = 'repcheck-in-rep';
   const PANEL_ID = 'repcheck-panel';
@@ -24,6 +25,11 @@
   const STYLE_CSS = `
       .${DEVIATION_CLASS} {
         background-color: rgba(255, 120, 50, 0.20) !important;
+        border-radius: 2px;
+      }
+      /* Repertoire zu Ende oder Gegner abgewichen (v1.95.0): kein eigener Fehler, deshalb kein Orange. */
+      .${NEUTRAL_CLASS} {
+        background-color: rgba(120, 150, 190, 0.28) !important;
         border-radius: 2px;
       }
       .${GAP_CLASS} {
@@ -226,6 +232,6 @@
 
   // ─── Export ──────────────────────────────────────────────────────────
   (self.RepCheckContent = self.RepCheckContent || {}).styles = {
-    DEVIATION_CLASS, GAP_CLASS, IN_REP_CLASS, PANEL_ID, STYLE_CSS, injectStyles,
+    DEVIATION_CLASS, NEUTRAL_CLASS, GAP_CLASS, IN_REP_CLASS, PANEL_ID, STYLE_CSS, injectStyles,
   };
 })();

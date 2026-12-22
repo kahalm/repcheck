@@ -431,6 +431,9 @@ const RC_MESSAGES = {
     // — Prüf-Ergebnis —
     'check.noMoves': 'No moves found',
     'check.noRepertoire': 'No repertoire loaded — set one up in the RepCheck popup under “Settings” (RookHub or folder/PGN)',
+    'check.noRepertoireForColor': 'No repertoire of the color you played is marked for the check — nothing was compared',
+    'check.repertoireEnd': 'Your repertoire ends here',
+    'check.opponentDeviation': 'Your opponent left your repertoire here — it has no answer to this move',
 
     // — Schwebende Knöpfe auf chess.com/lichess —
     'tools.check': 'Check the current game against the repertoire',
@@ -979,6 +982,9 @@ const RC_MESSAGES = {
 
     'check.noMoves': 'Keine Züge gefunden',
     'check.noRepertoire': 'Kein Repertoire geladen — im RepCheck-Popup unter „Einstellungen“ einrichten (RookHub oder Ordner/PGN)',
+    'check.noRepertoireForColor': 'Kein Repertoire deiner Farbe in dieser Partie ist für die Prüfung markiert — es wurde nichts verglichen',
+    'check.repertoireEnd': 'Hier endet dein Repertoire',
+    'check.opponentDeviation': 'Hier hat dein Gegner dein Repertoire verlassen — auf diesen Zug kennt es keine Antwort',
 
     'tools.check': 'Aktuelle Partie gegen Repertoire prüfen',
     'tools.searchFen': 'FEN vor Abweichung in Chessable suchen',
@@ -1525,6 +1531,9 @@ const RC_MESSAGES = {
     },
     'check.noMoves': 'Nema pronađenih poteza',
     'check.noRepertoire': 'Nijedan repertoar nije učitan — postavi ga u RepCheck skočnom prozoru pod „Postavke“ (RookHub ili mapa/PGN)',
+    'check.noRepertoireForColor': 'Nijedan repertoar boje kojom si igrao/la nije označen za provjeru — ništa nije uspoređeno',
+    'check.repertoireEnd': 'Ovdje završava tvoj repertoar',
+    'check.opponentDeviation': 'Ovdje je protivnik napustio tvoj repertoar — on nema odgovor na ovaj potez',
     'tools.check': 'Provjeri trenutnu partiju u odnosu na repertoar',
     'tools.searchFen': 'Potraži FEN prije odstupanja na Chessableu',
     'tools.copyPgn': 'Kopiraj PGN partije',

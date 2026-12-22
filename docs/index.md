@@ -19,7 +19,7 @@ Beim Öffnen einer chess.com-Analyse-Seite vergleicht die Erweiterung die gespie
 - als PGN-Text einfügst, oder
 - aus einer eigenen [RookHub](https://github.com/kahalm/rookhub)-Instanz lädst (per Token).
 
-Der erste Zug, der nicht im Repertoire steht, wird im Move-List-Panel rot markiert.
+Der erste Zug, der nicht im Repertoire steht, wird im Move-List-Panel rot markiert. Mit RookHub-Verbindung ist die Markierung neutral, wenn dein Repertoire dort zu Ende ist oder dein Gegner es verlassen hat; der Grund erscheint beim Überfahren des Zuges.
 
 ## Chessable-Token (ab v1.8.0)
 
