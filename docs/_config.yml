@@ -5,3 +5,6 @@ description: Eröffnungsrepertoire-Abweichungs-Anzeige für chess.com. Open-Sour
 theme: jekyll-theme-cayman
 url: https://kahalm.github.io
 baseurl: /repcheck
+# Entwickler-Doku (Wegweiser in CLAUDE.md), nicht Teil der Website.
+exclude:
+  - entwicklung/

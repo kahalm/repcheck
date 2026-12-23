@@ -167,7 +167,8 @@ repcheck/
 │   ├── generate-icons.py         # Placeholder-Icon-Generator (Pillow)
 │   └── web-ext-config.cjs        # web-ext-CLI-Konfig
 ├── PRIVACY.md                    # Datenschutzerklärung (für Store-Submission)
-├── CLAUDE.md                     # Projekt-Regeln + RookHub-Integration
+├── CLAUDE.md                     # Projekt-Regeln + Doku-Wegweiser
+├── docs/                         # GitHub Pages; docs/entwicklung/ = Entwickler-Doku je Thema (nicht auf der Website)
 └── README.md
 ```
 

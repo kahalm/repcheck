@@ -16,7 +16,7 @@ Status: **UMGESETZT** (2026-06-17). Feature spannt zwei Repos: **repcheck**
 > - repcheck v1.10.0: `extension/chessable-activity.js` (isoliert, Egress über
 >   Background) + Userscript `initChessableActivityTracking()`; Config-Mirror nach
 >   chrome.storage.local / GM_setValue. Siehe „Chessable-Trainingszeit → RookHub"
->   in repcheck/CLAUDE.md.
+>   in repcheck/docs/entwicklung/chessable-werkzeuge.md.
 
 > **Update 2026-06-17:** Als Fundament wurde die `chessable-extension`
 > (FEN-Copy/Search + XP-Tracker) in repcheck integriert (v1.9.0,
