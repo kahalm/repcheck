@@ -5,7 +5,7 @@ title: Privacy Policy
 
 # Privacy Policy — RepCheck — Opening Repertoire Deviation Checker
 
-**Stand**: 2026-12-22 · **Geprüft gegen Version der Erweiterung**: 1.95.0
+**Stand**: 2026-12-25 · **Geprüft gegen Version der Erweiterung**: 1.95.1
 
 ## Kurz gesagt
 - Die Erweiterung läuft auf chess.com, lichess.org, chessable.com, chessiverse.com, chessly.com und old.chessly.com. **Ohne RookHub-Verbindung** vergleicht sie auf chess.com/lichess rein lokal (Repertoire aus einem PGN-Ordner oder eingefügtem Text) und sendet nichts an RookHub. Ausnahmen gibt es nur nach deiner ausdrücklichen Zustimmung: trainierte Chessable-Linien (Abschnitt „Ohne Verbindung: trainierte Chessable-Linien") und — seit Version 1.80.0 — ein anonymes Gastprofil (Abschnitt „Ohne Verbindung: Gastprofil"). Mit einem Gastprofil arbeitet die Erweiterung seit Version 1.85.0 wie mit einer Verbindung: Kurs holen, Repertoire-Prüfung, Partien speichern und teilen, Trainingszeit — die Daten gehen dann an die Instanz des Gastprofils.
@@ -148,7 +148,7 @@ Die Werte in `chrome.storage.local` gehören der Erweiterung; Webseiten können 
 |-------|-------------|-------|
 | **Repertoire-Stellungen** (aus deinen PGNs) | IndexedDB `RepertoireCheckerDB` im Websitespeicher von chess.com bzw. lichess.org | Lokaler Repertoire-Vergleich auf chess.com/lichess |
 | **Ordner-Handle** (File System Access API) | IndexedDB `RepertoireCheckerDB` (wie oben) | Den zuletzt gewählten PGN-Ordner ohne erneutes Auswählen lesen |
-| **RookHub-URL** | IndexedDB `RepertoireCheckerDB` (wie oben) und `chrome.storage.local` (`rookhubConfig`) | Welche RookHub-Instanz angesprochen wird |
+| **RookHub-URL** | nur `chrome.storage.local` (`rookhubConfig`) | Welche RookHub-Instanz angesprochen wird |
 | **RookHub-Token (`rkh_…`)** | nur `chrome.storage.local` (`rookhubConfig`) — von Webseiten nicht lesbar | Anmeldung bei der verbundenen Instanz |
 | **Chessable-Token (JWT)** | `chrome.storage.local` (`chessableToken`) | Abrufe bei Chessable (s. o.) und der Kopier-Knopf |
 | **Kursnamen, Kursstrukturen** | `chrome.storage.local` (`chessableCourseNames`, `courseStructures`, 7 Tage, höchstens 80 Kurse) | Kursnamen anzeigen, Fortschrittszähler ohne erneuten Abruf |

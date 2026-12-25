@@ -4,13 +4,11 @@ Markiert auf chess.com- und lichess.org-Analyse-Seiten, ab welchem Zug deine Par
 
 💬 **Community / Fragen?** Komm in unseren Discord: https://discord.gg/wczc4BJtMf
 
-Zwei Distributions-Pfade:
+Distribution:
 
 | Variante | Datei / Verzeichnis | Installation |
 |----------|---------------------|--------------|
 | **Browser-Extension (MV3)** | `extension/` | Lokal: Chrome `chrome://extensions/` → „Entpackt laden" · Firefox `about:debugging` → „Temporäres Add-on" · Submission: Chrome Web Store / Firefox AMO (siehe unten) |
-
-Beide bieten identische Funktionalität und teilen sich denselben IndexedDB-Layout (`RepertoireCheckerDB`) — User können wechseln, ohne URL/Token erneut zu hinterlegen.
 
 ## Features
 

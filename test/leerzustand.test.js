@@ -99,8 +99,8 @@ test('content/store.js: ohne Token gilt der Gast derselben Instanz (PrÃ¼fung, ðŸ
   const lade = (storage) => {
     const { chrome } = fakeChrome(storage);
     const readLocalRookhubConfig = () => new Promise((r) => chrome.storage.local.get('rookhubConfig', (x) => r(x.rookhubConfig || null)));
-    return new Function('chrome', 'self', 'readLocalRookhubConfig', 'idbGet', 'idbPut', 'IDB_ROOKHUB_STORE', 'IDB_ROOKHUB_CONFIG_KEY',
-      fn + '\nreturn loadRookhubConfig;')(chrome, { RepCheckRookhub: Rookhub }, readLocalRookhubConfig, async () => null, async () => {}, 'rookhub', 'config')();
+    return new Function('chrome', 'self', 'readLocalRookhubConfig', 'forgetPageConfig',
+      fn + '\nreturn loadRookhubConfig;')(chrome, { RepCheckRookhub: Rookhub }, readLocalRookhubConfig, () => {})();
   };
   assert.deepStrictEqual(await lade({ rookhubGuest: GAST }), { url: GAST.url, token: 'rkh_gast', guest: true });
   assert.deepStrictEqual(await lade({ rookhubConfig: { url: 'https://rookhub.example', token: 'rkh_x' }, rookhubGuest: GAST }),

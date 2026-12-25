@@ -43,6 +43,9 @@
   "click"
  ],
  [
+  "indexedDB.open"
+ ],
+ [
   "storage.get",
   "rookhubConfig"
  ],
@@ -51,20 +54,17 @@
   "[RepertoireChecker] Extension v<version> loaded"
  ],
  [
-  "indexedDB.open"
+  "storage.get",
+  [
+   "rookhubConfig",
+   "rookhubGuest"
+  ]
  ],
  [
   "--- runCheck ohne Zuege"
  ],
  [
   "indexedDB.open"
- ],
- [
-  "storage.get",
-  [
-   "rookhubConfig",
-   "rookhubGuest"
-  ]
  ],
  [
   "console.log",

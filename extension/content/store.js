@@ -1,8 +1,8 @@
 // content.js-Teil (Zerlegung Z37): IndexedDB `RepertoireCheckerDB` und RookHub-Config.
 //
-// IDB-Layout unveraendert (CLAUDE.md „IndexedDB-Layout"): Store `handles` (Ordner-Handle) und `rookhub` (Config nur mit
-// URL, Alt-Cache pgnTexts, Positions-Set). Der TOKEN kommt ausschliesslich aus chrome.storage.local (`rookhubConfig`),
-// siehe loadRookhubConfig und CLAUDE.md „Sicherheit". Kein Zustand, keine Abhaengigkeiten.
+// IDB-Layout unveraendert (CLAUDE.md „IndexedDB-Layout"): Store `handles` (Ordner-Handle) und `rookhub` (Alt-Cache
+// pgnTexts, Positions-Set). Die Verbindung (Adresse UND Token) kommt ausschliesslich aus chrome.storage.local
+// (`rookhubConfig`), siehe loadRookhubConfig und CLAUDE.md „Sicherheit". Keine Abhaengigkeiten.
 //
 // Laden: Manifest content_scripts (chess.com/lichess), VOR content.js; content.js holt sich die Funktionen aus
 // self.RepCheckContent.store.
@@ -16,7 +16,7 @@
   const IDB_NAME = 'RepertoireCheckerDB';
   const IDB_STORE = 'handles';
   const IDB_KEY = 'repertoireDir';
-  // RookHub-Integration: separater Store fuer Config (URL+Token) und Cache.
+  // RookHub-Integration: separater Store fuer den Cache; der Schluessel `config` wird nur noch geloescht.
   const IDB_ROOKHUB_STORE = 'rookhub';
   const IDB_ROOKHUB_CONFIG_KEY = 'config';
   const IDB_ROOKHUB_CACHE_KEY = 'cache';
@@ -90,27 +90,24 @@
     });
   }
 
-  // Config laden. Der TOKEN wird bewusst NUR aus chrome.storage.local gelesen
-  // (extension-privat), NICHT aus der IndexedDB: die IDB liegt auf dem
-  // chess.com/lichess-Origin und ist damit von den Skripten der Host-Seite — und
-  // jedem XSS dort — lesbar; ein dort abgelegter Token wäre exfiltrierbar.
-  // Legacy-Migration: liegt der Token noch im alten IDB-Config-Record, wird er
-  // einmalig nach chrome.storage.local gehoben und aus dem IDB entfernt.
+  // Alter Eintrag `config` in der IndexedDB der Seite: nur löschen, einmal je Tab.
+  let altEintragWeg = false;
+  async function forgetPageConfig() {
+    if (altEintragWeg) return;
+    altEintragWeg = true;
+    try {
+      const db = await openIDB();
+      db.transaction(IDB_ROOKHUB_STORE, 'readwrite').objectStore(IDB_ROOKHUB_STORE).delete(IDB_ROOKHUB_CONFIG_KEY);
+    } catch (e) { /* IndexedDB gesperrt: nichts zu räumen */ }
+  }
+
+  // Config laden. Adresse und Token kommen nur aus chrome.storage.local (extension-privat). Einstellungen werden nie aus dem
+  // Speicher der besuchten Seite übernommen; nicht wieder einbauen (test/seitenspeicher-config.test.js).
   async function loadRookhubConfig() {
+    forgetPageConfig();
     const local = await readLocalRookhubConfig();
     if (local && local.url && local.token) return local;
 
-    const legacy = await idbGet(IDB_ROOKHUB_STORE, IDB_ROOKHUB_CONFIG_KEY).catch(() => null);
-    if (legacy && legacy.url && legacy.token) {
-      try {
-        await new Promise((resolve) => {
-          try { chrome.storage.local.set({ rookhubConfig: { url: legacy.url, token: legacy.token } }, resolve); }
-          catch (e) { resolve(); }
-        });
-      } catch (e) { /* ignore */ }
-      try { await idbPut(IDB_ROOKHUB_STORE, IDB_ROOKHUB_CONFIG_KEY, { url: legacy.url }); } catch (e) { /* ignore */ }
-      return { url: legacy.url, token: legacy.token };
-    }
     // Kein Token: seit v1.85.0 (RookHub ≥ 1.179.0) zählt das Gastprofil derselben Instanz (lib/rookhub-client.js,
     // readImportConfig — nur gleiche Origin wie die eingetragene bzw. die Standard-Adresse). Prüfung, 💾, Knopf je
     // Partiezeile laufen damit auch für Gäste. Angelegt wird hier NIE einer (nur das Popup fragt nach der Zustimmung).
@@ -119,9 +116,8 @@
       const g = await R.readImportConfig(chrome).catch(() => null);
       if (g && g.guest && g.token) return { url: g.url, token: g.token, guest: true };
     }
-    // Kein Token — höchstens eine URL (neuer Zustand: IDB hält nur die URL).
-    if (local && local.url) return local;
-    return (legacy && legacy.url) ? { url: legacy.url } : null;
+    // Kein Token — höchstens die eingetragene URL.
+    return (local && local.url) ? local : null;
   }
 
   // pgnTexts-Cache (vor 1.6.0): nur noch lesend fuer einmalige Migration zum Position-Set.

@@ -10,8 +10,8 @@ Installierte Kopien des früheren Tampermonkey-Userscripts (entfallen 2026-09-20
 bekommen kein Update mehr.
 
 **IndexedDB-Layout** (DB `RepertoireCheckerDB`, Stores `handles` + `rookhub`) bleibt unverändert.
-Der **Token** liegt seit v1.19.1 nicht im (seiten-lesbaren) IndexedDB, sondern extension-privat in
-`chrome.storage.local` (bewusster Sicherheits-Tradeoff, s. „Sicherheit").
+Die **Verbindung** (Adresse und Token) liegt nicht in der IndexedDB, sondern extension-privat in `chrome.storage.local`
+(s. „Sicherheit").
 
 ## Versioning
 - Bei jeder Änderung in `extension/` muss die `version` in `extension/manifest.json` erhöht werden.
@@ -172,7 +172,7 @@ Popup und In-Page-Panel sprechen **en/de/hr**. Einzige Quelle ist `extension/lib
 
 Security-Review-Härtungen. Beim Ändern der betroffenen Stellen bitte bewusst beibehalten:
 
-- **RookHub-Token NIE ins seiten-lesbare IndexedDB.** Content-Scripts teilen die IndexedDB des Page-Origins (chess.com/lichess) → dort abgelegte Secrets sind für Host-/XSS-Skripte lesbar. Der Token liegt daher extension-privat in `chrome.storage.local` (Key `rookhubConfig`); im IDB-Store `rookhub/config` steht **nur die URL**. `loadRookhubConfig()` liest den Token aus dem privaten Store (mit einmaliger Legacy-Migration aus altem IDB-Token). Content-Scripts schreiben `rookhubConfig` nicht (`saveRookhubConfig()` ist mit v1.68.2 entfallen).
+- **RookHub-Token NIE ins seiten-lesbare IndexedDB.** Content-Scripts teilen die IndexedDB des Page-Origins (chess.com/lichess) → dort abgelegte Secrets sind für Host-/XSS-Skripte lesbar. Der Token liegt daher extension-privat in `chrome.storage.local` (Key `rookhubConfig`); `loadRookhubConfig()` liest Adresse und Token nur dort. Einstellungen werden nie aus dem Speicher der besuchten Seite übernommen; ein alter Eintrag `rookhub/config` wird nur gelöscht (`forgetPageConfig`, `test/seitenspeicher-config.test.js`). Nicht wieder einbauen. Aus der IndexedDB der Seite kommen nur Repertoire-Daten für den lokalen Vergleich (Ordner-Handle, Stellungen). Content-Scripts schreiben `rookhubConfig` nicht (`saveRookhubConfig()` ist mit v1.68.2 entfallen).
 - **MAIN↔isoliert postMessage-Bridge** (`chessable-fen.js` ↔ `chessable-activity.js`): Empfänger prüfen `e.source === window` **UND** `e.origin === location.origin`. Rest-Risiko (same-origin Page-Skript könnte Bridge-Messages fälschen) ist bewusst akzeptiert — der Token bleibt aus dem Page-Kontext heraus, Impact wäre nur Daten-Injection, kein Token-Diebstahl. Ein Handshake-Nonce hilft hier nicht robust (MAIN-World ist page-beobachtbar).
 - **Background-Egress** (`background.js`): nur `type:'rookhub-fetch'` von `sender.id === chrome.runtime.id`, Ziel-Origin MUSS = `rookhubConfig.url`-Origin (oder die Standard-Instanz; ein Gastprofil öffnet kein weiteres Ziel, s. „Gastprofil"), **HTTPS-only** (http nur für `localhost`/`127.0.0.1`), `credentials:'omit'`. Kein offener Proxy.
 - **Ein-Klick-Verbindung** (`background.js` `pairAttempt`): das RookHub-JWT wird nur nach ausdrücklichem Nutzer-Klick, nur aus einem Tab mit passender Ziel-Origin gelesen, nie gespeichert und nur für den `POST /api/profile/tokens` und den Widerruf des Vorgänger-Tokens derselben Instanz verwendet. Persistiert werden ausschliesslich der zurueckgegebene `rkh_`-Token und seine Id — extension-privat wie bisher. Der Token wird im Popup (Extension-Origin) eingegeben, nicht mehr im Seiten-DOM.

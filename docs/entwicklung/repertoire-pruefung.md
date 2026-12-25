@@ -55,7 +55,8 @@ Neue Plattform hinzufügen = neuen Adapter-Eintrag in `lib/site-adapters.js`. Re
 - DB `RepertoireCheckerDB`, version 2
 - Store `handles` (v1) — File System Access API directory handle
 - Store `rookhub` (v2):
-  - Key `config` → `{ url: string }` (seit v1.19.1 OHNE Token — der liegt extension-privat in `chrome.storage.local`, nicht im seiten-lesbaren IDB)
+  - Key `config` → entfallen; ein alter Eintrag wird nur gelöscht (`forgetPageConfig` in `content/store.js`). Adresse und Token
+    kommen nur aus `chrome.storage.local` (`rookhubConfig`)
   - Key `cache` → `{ pgnTexts: string[], savedAt: number, count: number }`
 
 ## Leerzustand der Prüfung + „Gäste dürfen alles" + Einstellung (v1.85.0, braucht RookHub ≥ 1.179.0)
