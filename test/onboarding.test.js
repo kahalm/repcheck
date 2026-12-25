@@ -153,7 +153,7 @@ test('jeder erfolgreiche Chessable-Import hakt „Kurs geholt" ab', () => {
     'await ingestLiveInParts(bid, target, bestCourseName(bid), batch, onPart);',
     'await ingestChunk(sessionId, bid, target, courseName, null, true,',
     'await ingest(bid, parts[0], target, courseName);',
-    'await ingestLiveInParts(bid, importTarget, bestCourseName(bid), chapters);',
+    'await sendLive(bid, importTarget, bestCourseName(bid), items);',
   ];
   for (const aufruf of aufrufe) {
     const i = zeilen.findIndex((z) => z.includes(aufruf));

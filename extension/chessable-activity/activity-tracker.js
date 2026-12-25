@@ -30,6 +30,15 @@
   let lastGameOidAt = 0;
   let lastActivity = 0;
   let lastFlush = Date.now();
+  // Nimmt RookHub die Meldung nicht an, wächst der Abstand: 2, 4, 8 … höchstens FLUSH_PAUSE_MAX_MS. Die Zeit bleibt gebucht.
+  const FLUSH_PAUSE_MAX_MS = 30 * 60 * 1000;
+  let flushFailures = 0;
+  let flushNotBefore = 0;
+  function resetPause() { flushFailures = 0; flushNotBefore = 0; }
+  function flushFailed() {
+    flushFailures++;
+    flushNotBefore = now() + Math.min(FLUSH_PAUSE_MAX_MS, FLUSH_MS * Math.pow(2, flushFailures));
+  }
 
   const now = () => Date.now();
   const bump = () => { lastActivity = now(); };
@@ -254,11 +263,11 @@
   }
 
   async function flush(force) {
-    if (!force && activeMs < MIN_FLUSH_MS) return;
+    if (activeMs <= 0 || (!force && activeMs < MIN_FLUSH_MS)) return;
+    const cfg = await readConfig();
+    // Erst jetzt messen: „hidden" und pagehide kurz nacheinander melden dieselbe Zeit so nur einmal.
     const secs = Math.min(MAX_FLUSH_S, Math.round(activeMs / 1000));
     if (secs <= 0) return;
-
-    const cfg = await readConfig();
     lastFlush = now();
     if (!cfg || !cfg.url || !cfg.token) {
       // Nicht mit RookHub verbunden → akkumulierte Zeit verwerfen (kein unbegrenztes Wachsen).
@@ -272,7 +281,9 @@
     const lines = linesTrained;
     const movesOk = movesCorrect;
     const linesOk = linesCorrect;
-    activeMs = 0; movesTrained = 0; linesTrained = 0; movesCorrect = 0; linesCorrect = 0; // optimistisch zuruecksetzen
+    // Optimistisch abziehen, was diese Meldung traegt; Zeit ueber MAX_FLUSH_S geht mit den naechsten raus.
+    activeMs = Math.max(0, activeMs - secs * 1000);
+    movesTrained = 0; linesTrained = 0; movesCorrect = 0; linesCorrect = 0;
     const baseUrl = String(cfg.url).replace(/\/$/, '');
     try {
       chrome.runtime.sendMessage({
@@ -295,7 +306,9 @@
           linesTrained += lines;
           movesCorrect += movesOk;
           linesCorrect += linesOk;
+          flushFailed();
         } else {
+          resetPause();
           dailyBuchen(secs, moves, lines, movesOk, linesOk);
         }
       });
@@ -305,6 +318,7 @@
       linesTrained += lines;
       movesCorrect += movesOk;
       linesCorrect += linesOk;
+      flushFailed();
     }
   }
 
@@ -318,11 +332,11 @@
           && boardPresent() && (now() - lastActivity) <= IDLE_MS) {
         activeMs += TICK_MS;
       }
-      if (now() - lastFlush >= FLUSH_MS) flush(false);
+      if (now() - lastFlush >= FLUSH_MS && now() >= flushNotBefore) flush(false);
     }, TICK_MS);
 
     document.addEventListener('visibilitychange', () => {
-      if (document.visibilityState === 'hidden') flush(true);
+      if (document.visibilityState === 'hidden' && now() >= flushNotBefore) flush(true);
     });
     window.addEventListener('pagehide', () => { flush(true); flushProblemMoves(); flushReviewLines(); flushSessionMoves(); });
   }
@@ -337,7 +351,7 @@
         lastGameOidAt: { get: () => lastGameOidAt, set: (v) => { lastGameOidAt = v; }, enumerable: true },
       });
     },
-    TICK_MS, now, bump, boardPresent, countLine, reportTrainedLine, nextVariationButtonVisible, feedbackKindOf,
+    TICK_MS, now, resetPause, bump, boardPresent, countLine, reportTrainedLine, nextVariationButtonVisible, feedbackKindOf,
     watchMoveNotif, watchBoard, tagesSchluessel, dailyLesen, dailyBuchen, dailyZusammenfassung, flush,
     installSignale, startTakt,
   };

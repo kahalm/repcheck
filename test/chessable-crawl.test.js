@@ -145,7 +145,7 @@ test('Kurs holen: geteilter Cache und oid-Zuordnung sind verdrahtet', () => {
   // übersprungenen Linien gar nicht geholt, piratechess dürfte den Kurs also nicht als Ganzes cachen.
   assert.ok(src.includes('{ courseJson: courseText, complete: !partial, partial }'),
     'finaler Chunk markiert komplett/partial nicht korrekt');
-  assert.ok(src.includes('lineOids: byLid[lid].map(String)'), 'Live-Anhängen schickt keine lineOids');
+  assert.ok(src.includes('ch.lines.push(it.game); ch.lineOids.push(it.oid);'), 'Live-Anhängen schickt keine lineOids');
 });
 
 test('Buch-Crawl: ein zu großes Kapitel geht in byte-begrenzten Teilen raus (nicht als EIN Request)', () => {
@@ -237,7 +237,7 @@ test('Ziel aus der Kursart: greift beim ersten Laden, eine eigene Wahl für DIES
   const block = require('./helpers/quelle.js').finde('  let targetChosenFor = null;', '  let lastStatus');
   // Die Kursstruktur gehoert seit der Zerlegung Z36 dem Fortschritts-Teil; die Popup-Bruecke liest sie ueber S.
   const lade = (type) => new Function('Crawl', 'S',
-    'let importTarget = "repertoire";\n' + block
+    'let importTarget = "repertoire"; const setImportTarget = (z) => { importTarget = z; };\n' + block
       + '\nreturn { anwenden: (bid) => { applySuggestedTarget(bid); return importTarget; }, waehle: (bid, z) => { targetChosenFor = bid; importTarget = z; } };')(
     require('../extension/lib/chessable-crawl.js'), { progressStruct: { type } });
   assert.strictEqual(lade('tactics').anwenden('27821'), 'book', 'erstes Laden: Erkennung muss greifen');

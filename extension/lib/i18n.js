@@ -393,7 +393,13 @@ const RC_MESSAGES = {
       one: 'Live: {count} line appended ({sent} sent).',
       other: 'Live: {count} lines appended ({sent} sent).',
     },
-    'import.liveError': 'Live error: {error}',
+    'import.liveRetry': 'Live import failed, next attempt in {seconds} s. Reason: {error}',
+    'import.liveStopped': 'Live import failed repeatedly, next attempt with the next recorded line. Reason: {error}',
+    'import.livePaused': 'Live import paused until the connection changes; “Import recorded lines” sends everything right away. Reason: {error}',
+    'import.liveRejected': {
+      one: 'RookHub did not accept {count} line: {error}',
+      other: 'RookHub did not accept {count} lines: {error}',
+    },
     'import.error': 'Error: {error}',
 
     // — In-Page-Einstellungs-Panel —
@@ -947,7 +953,13 @@ const RC_MESSAGES = {
       one: 'Live: {count} Linie angehängt ({sent} gesendet).',
       other: 'Live: {count} Linien angehängt ({sent} gesendet).',
     },
-    'import.liveError': 'Live-Fehler: {error}',
+    'import.liveRetry': 'Live-Import gescheitert, nächster Versuch in {seconds} s. Grund: {error}',
+    'import.liveStopped': 'Live-Import mehrfach gescheitert, nächster Versuch mit der nächsten mitgeschnittenen Linie. Grund: {error}',
+    'import.livePaused': 'Live-Import angehalten, bis sich die Verbindung ändert; „Mitschnitt importieren“ schickt alles sofort. Grund: {error}',
+    'import.liveRejected': {
+      one: 'RookHub hat {count} Linie nicht angenommen: {error}',
+      other: 'RookHub hat {count} Linien nicht angenommen: {error}',
+    },
     'import.error': 'Fehler: {error}',
 
     'panel.heading': 'Repertoire-Einstellungen',
@@ -1497,7 +1509,14 @@ const RC_MESSAGES = {
       few: 'Uživo: dodane {count} linije ({sent} poslano).',
       other: 'Uživo: dodano {count} linija ({sent} poslano).',
     },
-    'import.liveError': 'Greška uživo: {error}',
+    'import.liveRetry': 'Uvoz uživo nije uspio, sljedeći pokušaj za {seconds} s. Razlog: {error}',
+    'import.liveStopped': 'Uvoz uživo više puta nije uspio, sljedeći pokušaj s idućom snimljenom linijom. Razlog: {error}',
+    'import.livePaused': 'Uvoz uživo zaustavljen je dok se veza ne promijeni; „Uvezi snimku” šalje sve odmah. Razlog: {error}',
+    'import.liveRejected': {
+      one: 'RookHub nije prihvatio {count} liniju: {error}',
+      few: 'RookHub nije prihvatio {count} linije: {error}',
+      other: 'RookHub nije prihvatio {count} linija: {error}',
+    },
     'import.error': 'Greška: {error}',
     'panel.heading': 'Postavke repertoara',
     'panel.rookhub': 'RookHub:',

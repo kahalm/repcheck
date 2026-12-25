@@ -44,6 +44,16 @@
   let progressBid = null, progressStruct = null, importedOids = new Set(), progressAt = 0;
   const PROGRESS_TTL = 60000;
   let progressFetching = false;
+  // Scheitert die Kursstruktur (Chessable) oder der Stand (RookHub), wartet der Takt je Kurs mit wachsender Pause: 1, 2, 4 …
+  // höchstens 30 min. Sofort weiter geht es mit einem anderen Kurs, einer geänderten Verbindung oder aus dem Popup.
+  const PROGRESS_PAUSE_MAX_MS = 30 * 60 * 1000;
+  let pauseBid = null, pauseCount = 0, pauseUntil = 0;
+  function resetPause() { pauseBid = null; pauseCount = 0; pauseUntil = 0; }
+  function progressFailed(bid) {
+    pauseCount = bid === pauseBid ? pauseCount + 1 : 1;
+    pauseBid = bid;
+    pauseUntil = now() + Math.min(PROGRESS_PAUSE_MAX_MS, PROGRESS_TTL * Math.pow(2, pauseCount - 1));
+  }
 
   async function fetchImportedOids(bid) {
     const cfg = await readConfig();
@@ -63,7 +73,8 @@
     });
   }
 
-  async function ensureProgress(force) {
+  // force: ohne auf PROGRESS_TTL zu warten (nach einem Import); vomNutzer: zusätzlich ohne Fehlerpause.
+  async function ensureProgress(force, vomNutzer) {
     if (!Crawl) return;
     // Nur auf Kursseiten: auf der Startseite fiel currentCourseId() auf den ERSTEN Kurs-Link zurück und löste
     // ein getCourse für einen beliebigen Kurs aus (im Netzwerk-Mitschnitt vom 13.09. belegt). Die Startseite
@@ -79,6 +90,8 @@
     if (!cfg || !cfg.url || !cfg.token) return;
     if (!force && bid === progressBid && (now() - progressAt) < PROGRESS_TTL) return;
     if (progressFetching) return;
+    if (vomNutzer) resetPause();
+    if (bid === pauseBid && now() < pauseUntil) return;
     progressFetching = true;
     try {
       // Struktur (oids je Kapitel) — 1 getCourse-Call, je bid gecacht. Aus dem Mitschnitt, falls schon da.
@@ -92,8 +105,9 @@
       const prog = await fetchImportedOids(bid);
       importedOids = new Set((prog && prog.oids) || []);
       progressBid = bid; progressAt = now();
+      if (prog) resetPause(); else progressFailed(bid);
       annotateDom();
-    } catch (e) { /* still */ }
+    } catch (e) { progressFailed(bid); }
     finally { progressFetching = false; }
   }
 
@@ -309,7 +323,7 @@
         importedOids: { get: () => importedOids, enumerable: true },
       });
     },
-    markImported, fetchImportedOids, ensureProgress, annotateDom, startDomObserver, isCourseOverview, isHomePage,
+    markImported, fetchImportedOids, ensureProgress, resetPause, annotateDom, startDomObserver, isCourseOverview, isHomePage,
     storageGet, loadStructure, saveStructure, upsertCount, pathOf, annotateCourseOverview, annotateHome,
     paintHomeCard, paintHomeCards,
   };

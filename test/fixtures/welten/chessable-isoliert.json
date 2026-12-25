@@ -122,6 +122,9 @@
   "runtime.onMessage.addListener"
  ],
  [
+  "storage.onChanged.addListener"
+ ],
+ [
   "setInterval",
   5000
  ],
@@ -201,14 +204,6 @@
    "suggestedTarget": null,
    "target": "repertoire"
   }
- ],
- [
-  "storage.get",
-  "chessableToken"
- ],
- [
-  "fetch",
-  "https://www.chessable.com/api/v1/getCourse?bid=4711&includeVariations=true&uid=42"
  ],
  [
   "--- mitschnitt: getList"
@@ -319,14 +314,6 @@
    "rookhubConfig",
    "rookhubGuest"
   ]
- ],
- [
-  "storage.get",
-  "chessableToken"
- ],
- [
-  "fetch",
-  "https://www.chessable.com/api/v1/getCourse?bid=4711&includeVariations=true&uid=42"
  ],
  [
   "--- bridge: course-id (fiber) + remember-line"
@@ -518,14 +505,6 @@
    "suggestedTarget": null,
    "target": "repertoire"
   }
- ],
- [
-  "storage.get",
-  "chessableToken"
- ],
- [
-  "fetch",
-  "https://www.chessable.com/api/v1/getCourse?bid=4711&includeVariations=true&uid=42"
  ],
  [
   "storage.get",

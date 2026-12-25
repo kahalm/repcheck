@@ -15,7 +15,7 @@
   if (window.__repcheckChessableActivity) return;
 
   // Aus chessable-activity.js und den anderen Teilen (init).
-  let S, t, rookhubRequest, cap, currentCourseId, pageCourseId, bestCourseName, capturedChapters, capturedLineCount;
+  let S, t, rookhubRequest, readConfig, cap, currentCourseId, pageCourseId, bestCourseName, capturedChapters, capturedLineCount;
   let markImported, ensureProgress, crawlAndImport;
 
   const Crawl = self.RepCheckCrawl || null;
@@ -67,6 +67,9 @@
         imported += (more && more.imported) || 0;
       }
       markCourseFetched();
+      // Alles Mitgeschnittene ist angekommen: das Live-Anhängen hat davon nichts mehr offen und beginnt unbelastet.
+      for (const ch of chapters) for (const oid of ch.lineOids || []) sentOids.add(String(oid));
+      resetLive();
       if (cap.bid === bid) self.RepCheckActivity.videoCount.saveList(bid, cap.courseText, cap.lists, courseName);
       setStatus(t(target === 'book' ? 'import.doneImportedPuzzles' : 'import.doneImportedLines', { count: imported }));
       ensureProgress(true);
@@ -79,9 +82,93 @@
   const sentOids = new Set();
   let liveFlushing = false;
 
+  // Fehler beim Live-Anhängen (Einzelheiten: docs/entwicklung/chessable-kurs-holen.md). Drei Fälle:
+  //  • 401, 403, nicht verbunden, Erweiterung neu geladen: Halt, bis sich die Verbindung ändert (bei 403 auch Ziel/Kurs).
+  //  • 400, 413: RookHub nimmt die Portion nicht an. Sie wird sofort halbiert, bis die schuldige Linie allein steht; nur
+  //    die geht nicht erneut raus.
+  //  • sonst: neuer Versuch mit wachsender Pause; nach LIVE_MAX_FAILURES Läufen in Folge ohne Erfolg erst mit einer neuen
+  //    Linie. Was oft scheitert, geht zuletzt raus und in immer kleineren Portionen, damit es die übrigen nicht aufhält.
+  // 502–504 und Netzfehler wiederholt schon der RookHub-Client je Anfrage; hier zählt erst sein Endergebnis.
+  const LIVE_DELAY_MS = 1500;
+  const LIVE_RETRY_BASE_MS = 5000;
+  const LIVE_RETRY_MAX_MS = 15 * 60 * 1000;
+  const LIVE_MAX_FAILURES = 10;
+  const LIVE_MAX_SPLITS = 30;     // abgelehnte Anfragen (400, 413) je Lauf; der Rest folgt nach der Pause
+  const LIVE_STOP_AFTER = 2;      // so viele andere Fehler hintereinander beenden den Lauf
+  const LIVE_SPLIT_AFTER = 3;     // ab so vielen Fehlern wird eine Linie in kleineren Portionen geschickt
+  const LIVE_SOLO_MAX = 3;        // allein so oft gescheitert, während RookHub anderes annahm → nicht angenommen
+  let liveFailures = 0;
+  let liveNotBefore = 0;
+  let liveHalt = null;            // { bid, status } — angehalten
+  let liveSig = null;             // Verbindung, mit der zuletzt etwas scheiterte
+  const rejectedOids = new Set(); // von RookHub nicht angenommene Linien
+  let rejectedReason = '';
+  const strikes = new Map();      // oid → { fails, max: höchstens so viele Linien je Portion, solo }
+
+  function reject(oid, reason) { rejectedOids.add(oid); rejectedReason = reason; strikes.delete(oid); }
+  function forgetRejected() { rejectedOids.clear(); rejectedReason = ''; strikes.clear(); }
+
+  // Fehlerstand vergessen und Offenes gleich wieder einplanen.
+  function resetLive() {
+    clearTimeout(autoImportTimer); autoImportTimer = null;
+    liveFailures = 0; liveNotBefore = 0; liveHalt = null;
+    forgetRejected();
+    if (hasUnsentLine()) scheduleAutoImport();
+  }
+  async function connectionSig() {
+    let c = null;
+    try { c = await readConfig(); } catch (e) { /* Speicher nicht lesbar: wie nicht verbunden */ }
+    return c && c.token ? c.url + '|' + c.token : '';
+  }
+  // chrome.storage: Verbindung oder Gastprofil geändert. Dieselbe Verbindung neu gespeichert zählt nicht.
+  async function connectionChanged() {
+    if (!liveHalt && !liveFailures && !rejectedOids.size) return;
+    if ((await connectionSig()) === liveSig) return;
+    resetLive();
+  }
+  // Ein anderes Ziel ist eine neue Eingabe: Abgelehntes darf noch einmal raus, ein 403 gilt nicht mehr.
+  function setImportTarget(target) {
+    if (target === importTarget) return;
+    importTarget = target;
+    if (!rejectedOids.size && !strikes.size && !(liveHalt && liveHalt.status === 403)) return;
+    forgetRejected();
+    if (liveHalt && liveHalt.status === 403) liveHalt = null;
+    if (hasUnsentLine()) scheduleAutoImport();
+  }
+  function liveHalted() {
+    if (liveHalt && liveHalt.status === 403 && String(liveHalt.bid) !== String(cap.bid || currentCourseId())) liveHalt = null;
+    return !!liveHalt;
+  }
+  function rejectedNote() {
+    return rejectedOids.size ? t('import.liveRejected', { count: rejectedOids.size, error: rejectedReason }) : '';
+  }
+  function setLiveStatus(txt) { setStatus([txt, rejectedNote()].filter(Boolean).join(' ')); }
+
+  const errorText = (err) => (err && err.message) || String(err);
+  function needsUser(err) {
+    return !!err && (err.status === 401 || err.status === 403 || err.notConnected || err.consentDenied || err.contextInvalidated);
+  }
+
+  // Ein Lauf ist gescheitert (ganz oder teilweise): anhalten oder den nächsten Versuch später ansetzen.
+  async function liveFailed(err, bid, sigBefore) {
+    const error = errorText(err);
+    liveSig = await connectionSig();
+    // Wurde die Verbindung während der Anfrage gewechselt, galt die Antwort noch der alten → normaler neuer Versuch.
+    if (needsUser(err) && liveSig === sigBefore) {
+      liveHalt = { bid, status: err.status || 0 };
+      setLiveStatus(t('import.livePaused', { error }));
+      return;
+    }
+    liveFailures++;
+    const wait = Math.min(LIVE_RETRY_MAX_MS, LIVE_RETRY_BASE_MS * Math.pow(2, liveFailures - 1));
+    liveNotBefore = Date.now() + wait;
+    setLiveStatus(liveFailures < LIVE_MAX_FAILURES
+      ? t('import.liveRetry', { error, seconds: Math.round(wait / 1000) }) : t('import.liveStopped', { error }));
+  }
+
   function hasUnsentLine() {
     for (const oid of Object.keys(cap.games)) {
-      if (sentOids.has(oid)) continue;
+      if (sentOids.has(oid) || rejectedOids.has(oid)) continue;
       const lid = cap.oidToLid[oid];
       if (lid && cap.lists[lid]) return true;
     }
@@ -89,8 +176,8 @@
   }
 
   function scheduleAutoImport() {
-    if (autoImportTimer) return;
-    autoImportTimer = setTimeout(() => { autoImportTimer = null; flushLive(); }, 1500);
+    if (autoImportTimer || liveFlushing || liveHalted()) return;   // nach einem laufenden Versuch plant flushLive selbst
+    autoImportTimer = setTimeout(() => { autoImportTimer = null; flushLive(); }, Math.max(LIVE_DELAY_MS, liveNotBefore - Date.now()));
   }
 
   async function ingestLive(bid, target, courseName, chapters) {
@@ -114,34 +201,117 @@
     return { imported, linked, parts: parts.length };
   }
 
+  // Linien ({ oid, lid, list, game, nr }) → Kapitel für RookHub, in der Reihenfolge des Mitschnitts.
+  function liveChapters(items) {
+    const byLid = new Map();
+    for (const it of items.slice().sort((a, b) => a.nr - b.nr)) {
+      if (!byLid.has(it.lid)) byLid.set(it.lid, { chapterJson: it.list, lines: [], lineOids: [] });
+      const ch = byLid.get(it.lid);
+      ch.lines.push(it.game); ch.lineOids.push(it.oid);
+    }
+    return [...byLid.values()];
+  }
+
+  // Portionen eines Laufs: Unbelastetes zuerst und gemeinsam; mehrfach Gescheitertes danach, höchstens `max` Linien je
+  // Portion. Je Portion gilt zusätzlich der Deckel aus Crawl.splitIngestChapters.
+  function livePortions(items) {
+    const strike = (it) => strikes.get(it.oid) || { fails: 0 };
+    const groups = [];
+    let last = null;
+    for (const it of items.slice().sort((a, b) => strike(a).fails - strike(b).fails)) {
+      const max = strike(it).fails >= LIVE_SPLIT_AFTER ? strike(it).max : Infinity;
+      if (!last || last.max !== max || last.items.length >= max) groups.push(last = { max, items: [] });
+      last.items.push(it);
+    }
+    const byOid = new Map(items.map(it => [it.oid, it]));
+    return groups.flatMap(g => Crawl.splitIngestChapters(liveChapters(g.items)))
+      .map(part => part.flatMap(ch => ch.lineOids).map(oid => byOid.get(oid)));
+  }
+
+  // Ein Lauf über alle offenen Linien. Liefert { imported, done: angehängte oids, error: Grund, warum etwas offen blieb }.
+  async function sendLive(bid, target, courseName, items) {
+    const queue = livePortions(items);
+    const done = new Set();
+    const solo = [];
+    let imported = 0, splits = 0, inRow = 0, error = null;
+    while (queue.length && importTarget === target) {   // anderes Ziel gewählt: der nächste Lauf nimmt es
+      const part = queue.shift();
+      try {
+        const res = await ingestLive(bid, target, courseName, liveChapters(part));
+        imported += (res && res.imported) || 0;
+        part.forEach(it => { done.add(it.oid); strikes.delete(it.oid); });
+        inRow = 0;
+      } catch (err) {
+        if (needsUser(err)) { error = err; break; }
+        if (err && (err.status === 400 || err.status === 413)) {
+          if (importTarget !== target) break;           // die Ablehnung galt dem alten Ziel
+          inRow = 0;
+          const half = Math.ceil(part.length / 2);
+          if (part.length === 1) reject(part[0].oid, errorText(err));
+          else queue.unshift(part.slice(0, half), part.slice(half));
+          if (++splits >= LIVE_MAX_SPLITS && queue.length) { error = err; break; }
+          continue;
+        }
+        error = err;
+        for (const it of part) {
+          const s = strikes.get(it.oid) || { fails: 0, max: Infinity, solo: 0 };
+          s.fails++;
+          if (s.fails >= LIVE_SPLIT_AFTER) s.max = Math.ceil(part.length / 2);
+          strikes.set(it.oid, s);
+        }
+        if (part.length === 1) solo.push({ oid: part[0].oid, reason: errorText(err) });
+        if (++inRow >= LIVE_STOP_AFTER) break;
+      }
+    }
+    // Allein gescheitert, obwohl RookHub im selben Lauf anderes annahm: es liegt an der Linie.
+    if (done.size) {
+      for (const { oid, reason } of solo) {
+        const s = strikes.get(oid);
+        if (s && ++s.solo >= LIVE_SOLO_MAX) reject(oid, reason);
+      }
+    }
+    return { imported, done, error };
+  }
+
   async function flushLive() {
     if (liveFlushing || !Crawl) return;
     const bid = cap.bid || currentCourseId();
     if (!bid) return;
-    // Neue Linien je Kapitel bündeln — nur solche, deren getList (Kapitel-Kontext) schon bekannt ist.
-    const byLid = {}; const picked = [];
+    // Nur Linien, deren getList (Kapitel-Kontext) schon bekannt ist.
+    const items = [];
     for (const oid of Object.keys(cap.games)) {
-      if (sentOids.has(oid)) continue;
+      if (sentOids.has(oid) || rejectedOids.has(oid)) continue;
       const lid = cap.oidToLid[oid];
       if (!lid || !cap.lists[lid]) continue;
-      (byLid[lid] = byLid[lid] || []).push(oid);
-      picked.push(oid);
+      items.push({ oid, lid, list: cap.lists[lid], game: cap.games[oid], nr: items.length });
     }
-    if (!picked.length) return;
-    const chapters = Object.keys(byLid).map(lid => ({ chapterJson: cap.lists[lid], lines: byLid[lid].map(o => cap.games[o]), lineOids: byLid[lid].map(String) }));
+    if (!items.length) return;
     liveFlushing = true;
-    picked.forEach(o => sentOids.add(o));   // optimistisch; bei Fehler zurücknehmen
+    items.forEach(it => sentOids.add(it.oid));   // optimistisch; was nicht ankommt, wird zurückgenommen
+    let res = { imported: 0, done: new Set(), error: null };
     try {
-      const res = await ingestLiveInParts(bid, importTarget, bestCourseName(bid), chapters);
-      markCourseFetched();
-      setStatus(t('import.liveAppended', { count: res.imported, sent: sentOids.size }));
-      ensureProgress(true);   // Overlay live nachziehen
+      const sigBefore = await connectionSig();
+      const rejectedBefore = rejectedOids.size;
+      res = await sendLive(bid, importTarget, bestCourseName(bid), items);
+      items.forEach(it => { if (!res.done.has(it.oid)) sentOids.delete(it.oid); });
+      if (rejectedOids.size > rejectedBefore) liveSig = sigBefore;
+      if (res.done.size) {
+        markCourseFetched();
+        liveFailures = 0; liveNotBefore = 0;
+      }
+      if (res.error && items.some(it => !res.done.has(it.oid) && !rejectedOids.has(it.oid))) await liveFailed(res.error, bid, sigBefore);
+      else {
+        liveFailures = 0; liveNotBefore = 0;
+        setLiveStatus(res.done.size ? t('import.liveAppended', { count: res.imported, sent: sentOids.size }) : '');
+      }
+      if (res.done.size) ensureProgress(true);   // Overlay live nachziehen
     } catch (err) {
-      picked.forEach(o => sentOids.delete(o));
-      setStatus(t('import.liveError', { error: (err && err.message) || err }));
+      items.forEach(it => { if (!res.done.has(it.oid)) sentOids.delete(it.oid); });
+      await liveFailed(err, bid, '');
     } finally {
       liveFlushing = false;
-      if (autoImport && hasUnsentLine()) scheduleAutoImport();   // während des Flushs kam Neues
+      // Während des Laufs kam Neues, oder etwas ist noch offen (Pause: liveNotBefore).
+      if (autoImport && liveFailures < LIVE_MAX_FAILURES && hasUnsentLine()) scheduleAutoImport();
     }
   }
 
@@ -163,7 +333,7 @@
   // Repertoire (gemeldet 07.10.2026 an einem Taktikkurs).
   function applySuggestedTarget(bid) {
     const s = suggestedTarget();
-    if (s && (targetChosenFor == null || String(targetChosenFor) !== String(bid))) importTarget = s;
+    if (s && (targetChosenFor == null || String(targetChosenFor) !== String(bid))) setImportTarget(s);
   }
   let lastStatus = '';
 
@@ -208,11 +378,11 @@
           sendResponse(importState());
           break;
         case 'setTarget':
-          if (msg.target === 'book' || msg.target === 'repertoire') { importTarget = msg.target; targetChosenFor = pageCourseId(); }
+          if (msg.target === 'book' || msg.target === 'repertoire') { setImportTarget(msg.target); targetChosenFor = pageCourseId(); }
           sendResponse(importState());
           break;
         case 'crawl':
-          if (msg.target === 'book' || msg.target === 'repertoire') importTarget = msg.target;
+          if (msg.target === 'book' || msg.target === 'repertoire') setImportTarget(msg.target);
           crawlAndImport(importTarget);
           sendResponse({ started: true });
           break;
@@ -221,12 +391,12 @@
           sendResponse(importState());
           break;
         case 'importCaptured':
-          if (msg.target === 'book' || msg.target === 'repertoire') importTarget = msg.target;
+          if (msg.target === 'book' || msg.target === 'repertoire') setImportTarget(msg.target);
           importCaptured(importTarget);
           sendResponse({ started: true });
           break;
         case 'refreshProgress':
-          ensureProgress(true);
+          ensureProgress(true, true);
           sendResponse({ ok: true });
           break;
         default:
@@ -238,11 +408,11 @@
   // ─── Export ──────────────────────────────────────────────────────────
   (self.RepCheckActivity = self.RepCheckActivity || {}).bridge = {
     init(deps) {
-      ({ S, t, rookhubRequest, cap, currentCourseId, pageCourseId, bestCourseName, capturedChapters, capturedLineCount } = deps);
+      ({ S, t, rookhubRequest, readConfig, cap, currentCourseId, pageCourseId, bestCourseName, capturedChapters, capturedLineCount } = deps);
       ({ markImported, ensureProgress, crawlAndImport } = deps);
     },
     autoImport, markCourseFetched, ingest, ingestChunk, importCaptured, hasUnsentLine, scheduleAutoImport,
-    ingestLive, ingestLiveInParts, flushLive, suggestedTarget, applySuggestedTarget, setStatus, progressSummary,
+    ingestLive, ingestLiveInParts, flushLive, connectionChanged, suggestedTarget, applySuggestedTarget, setStatus, progressSummary,
     importState, installPopupBruecke,
   };
 })();

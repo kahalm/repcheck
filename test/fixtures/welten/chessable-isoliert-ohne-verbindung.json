@@ -121,6 +121,9 @@
   "runtime.onMessage.addListener"
  ],
  [
+  "storage.onChanged.addListener"
+ ],
+ [
   "setInterval",
   5000
  ],

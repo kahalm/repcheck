@@ -93,7 +93,7 @@ test('Extension: Mitschnitt, „Kurs holen" und Live-Anhängen schicken über di
   const src = welt('chessable-activity.js');
   assert.match(src, /const parts = Crawl\.splitIngestChapters\(chapters\);\s+const courseName = bestCourseName\(bid\);/);
   assert.match(src, /await ingestLiveInParts\(bid, target, bestCourseName\(bid\), batch, onPart\)/);
-  assert.match(src, /await ingestLiveInParts\(bid, importTarget, bestCourseName\(bid\), chapters\)/);
+  assert.match(src, /groups\.flatMap\(g => Crawl\.splitIngestChapters\(liveChapters\(g\.items\)\)\)/);
   assert.doesNotMatch(src, /await ingest\(bid, chapters, target/, 'Mitschnitt geht noch in einer Anfrage raus');
   assert.doesNotMatch(src, /await ingestLive\(bid, target, courseName, newChapters\)/, '„Kurs holen" geht noch in einer Anfrage raus');
 });
@@ -101,7 +101,7 @@ test('Extension: Mitschnitt, „Kurs holen" und Live-Anhängen schicken über di
 // ─── v1.59.2: Rückmeldung beim „Kurs holen" ─────────────────────────────
 
 function ladeIngestLiveInParts(antworten) {
-  const block = finde('  async function ingestLiveInParts(', '  async function flushLive() {');
+  const block = finde('  async function ingestLiveInParts(', '  // Linien ({ oid, lid, list, game, nr })');
   const aufrufe = [];
   const Crawl = { splitIngestChapters: (ch) => ch.map((c) => [c]) };   // je Kapitel eine Portion
   const ingestLive = async (bid, target, name, part) => { aufrufe.push(part); return antworten[aufrufe.length - 1]; };

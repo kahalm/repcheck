@@ -92,6 +92,8 @@ eigene Kategorie **„Chessable"** des Trainingsziele-Trackers fließt.
   aufs Brett, oder gewertete `moveNotification`). Reines Offenlassen zählt NICHT.
   Sliding-Idle-Timer (5-s-Takt), Flush alle 60 s (ab ≥10 s) + bei
   `visibilitychange→hidden`/`pagehide`. Häppchen serverseitig auf 3600 s gedeckelt.
+  Nimmt RookHub eine Meldung nicht an, bleibt die Zeit gebucht und der Abstand wächst (2, 4, 8 … höchstens 30 min; `pagehide`
+  sendet immer, eine geänderte Verbindung hebt die Pause auf). Mehr als 3600 s gehen danach in mehreren Meldungen raus.
 - **RookHub-Config-Sharing** ⚠️: die IndexedDB auf chess.com/lichess-Origin ist auf
   chessable.com NICHT lesbar (origin-scoped). Die Config liegt deshalb in
   **`chrome.storage.local`** (Extension, Key `rookhubConfig`), geschrieben von Popup und

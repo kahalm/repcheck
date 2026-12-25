@@ -129,7 +129,7 @@
     handleUnexpected: RP.handleUnexpected, reportCrawlError: RP.reportCrawlError,
   });
   BR.init({
-    S, t, rookhubRequest, cap, currentCourseId: CX.currentCourseId, pageCourseId: CX.pageCourseId,
+    S, t, rookhubRequest, readConfig: readImportConfig, cap, currentCourseId: CX.currentCourseId, pageCourseId: CX.pageCourseId,
     bestCourseName: CX.bestCourseName, capturedChapters: CA.capturedChapters, capturedLineCount: CA.capturedLineCount,
     markImported: PR.markImported, ensureProgress, crawlAndImport: CI.crawlAndImport,
   });
@@ -202,6 +202,16 @@
   BN.installButtonsHinweis();     // Update-Hinweis zu den Buttons
   CA.installMitschnitt();         // Mitschnitt der Kurs-API aus chessable-capture.js
   BR.installPopupBruecke();       // rc-import vom Popup
+
+  // Verbindung oder Gastprofil geändert: was nach Fehlern wartet oder angehalten hat, darf sofort wieder senden.
+  try {
+    chrome.storage.onChanged.addListener((changes, area) => {
+      if (area !== 'local' || !(changes.rookhubConfig || changes.rookhubGuest)) return;
+      T.resetPause();
+      PR.resetPause();
+      BR.connectionChanged();
+    });
+  } catch (e) { /* ohne chrome.storage gilt die Pause */ }
 
   // Fortschritt: Marker und Zaehler im Takt nachziehen.
   setInterval(() => { startDomObserver(); ensureProgress(false); annotateHome(); }, TICK_MS);
