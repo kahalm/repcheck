@@ -33,6 +33,7 @@
   const ID_TAG = 'ChesslyLessonId';
   const ALSO_TAG = 'ChesslyAlsoIn';      // Lektionen, deren Linien in dieser Partie schon enthalten sind (Duplikate)
   const LINE_TAG = 'ChesslyLine';
+  const ORDER_TAG = 'ChesslyOrder';      // Stelle im Kurs (Lektion.Linie) — die Reihenfolge; [Round] bleibt je Linie gleich
   const MODEL_CHAPTER = 'Model Games';
   const MAX_LINES = 1000;                // je Lektion — ein entarteter Graph soll das PGN nicht sprengen
   // Spiegel in RookHub: ExtensionController.ExternalUnexpectedEndpoints — nur gemeinsam ändern.
@@ -487,6 +488,60 @@
     return ohne.replace(new RegExp('^(\\s*\\[' + ID_TAG + '\\s+"[^"]*"\\])', 'm'), '$1\n' + zeile);
   }
 
+  function setTag(game, tag, value) {
+    const re = new RegExp('^\\s*\\[' + tag + '\\s+"[^"]*"\\]', 'm');
+    const zeile = '[' + tag + ' "' + value + '"]';
+    return re.test(game) ? String(game).replace(re, (m) => /^\s*/.exec(m)[0] + zeile) : game;
+  }
+
+  /**
+   * Nummern im zusammengeführten Stand. [Round] ist je Linie fest: wer schon eine hat, behält sie (auch eine neu geholte
+   * Lektion bekommt ihre alten wieder), Neues bekommt eine freie — so trifft keine Linie auf die Nummer einer anderen, auch
+   * wenn im Kurs vorne etwas dazukam. Die Reihenfolge im Kurs steht in [ChesslyOrder] (RookHub sortiert danach); Lektionen,
+   * die (noch) nicht in der Kursstruktur stehen, folgen dahinter in ihrer bisherigen Reihenfolge — ein Mitschnitt kennt oft
+   * erst einen Teil des Kurses, das nächste vollständige Holen rückt sie an ihre Stelle. `vorher` = Map Lektion|Linie → alte Runde.
+   */
+  function nummerieren(eintraege, vorher, rang, anzahl) {
+    const belegt = new Set();
+    let hoechste = 0;
+    const merke = (r) => { belegt.add(r); const n = parseInt(r, 10); if (n > hoechste) hoechste = n; };
+    const linie = (e) => tagOf(e.pgn, LINE_TAG) || '1';
+    for (const e of eintraege) {
+      const r = tagOf(e.pgn, 'Round');
+      if (r == null) { e.runde = null; continue; }
+      const alt = e.neu ? vorher.get(e.lid + '|' + linie(e)) : r;
+      e.runde = alt && !belegt.has(alt) ? alt : undefined;
+      if (e.runde) merke(e.runde);
+    }
+    for (const r of vorher.values()) if (r) merke(r);   // auch die Nummer einer weggefallenen Linie bekommt keine andere
+    const lektionNr = new Map();
+    for (const e of eintraege) {
+      if (e.runde !== undefined) continue;
+      const mitLinie = /\./.test(tagOf(e.pgn, 'Round'));
+      let r = tagOf(e.pgn, 'Round');
+      if (belegt.has(r) || !r || lektionNr.has(e.lid)) {
+        if (!lektionNr.has(e.lid)) lektionNr.set(e.lid, hoechste + 1);
+        r = lektionNr.get(e.lid) + (mitLinie ? '.' + linie(e) : '');
+        while (belegt.has(r)) r = (hoechste + 1) + (mitLinie ? '.' + linie(e) : '');
+      }
+      e.runde = r;
+      merke(r);
+    }
+    const dahinter = new Map();
+    const platz = (e) => {
+      if (rang(e) !== Infinity) return rang(e) + 1;
+      const k = e.lid || e;
+      if (!dahinter.has(k)) dahinter.set(k, anzahl + dahinter.size + 1);
+      return dahinter.get(k);
+    };
+    for (const e of eintraege) {
+      if (!e.runde || !anzahl) continue;
+      const ohne = e.pgn.replace(new RegExp('^\\s*\\[' + ORDER_TAG + '\\s+"[^"]*"\\]\\s*\\n?', 'm'), '');
+      const stelle = platz(e) + (/\./.test(e.runde) ? '.' + linie(e) : '');
+      e.pgn = setTag(ohne, 'Round', e.runde + '"]\n[' + ORDER_TAG + ' "' + stelle);
+    }
+  }
+
   /**
    * Alter Stand + neu geholte Lektionen → ein PGN, ohne doppelte Linien. `fresh` = [{ lessonId, games: [{ pgn }] }]; eine
    * neu geholte Lektion ersetzt alle alten Partien dieser Lektion. Reihenfolge = `order` (Lektions-Ids in Kursreihenfolge),
@@ -494,6 +549,7 @@
    * Doppelte Linien (dieselbe Zugfolge ab derselben Stellung, oder eine Linie, die ganz in einer längeren steckt — Drills
    * wiederholen meist die Linien der Study) fallen weg; die Lektion der weggefallenen Linie steht dann in [ChesslyAlsoIn]
    * der Partie, die sie enthält, damit ein neues „Kurs holen" sie nicht wieder abruft. Musterpartien bleiben unberührt.
+   * Runden und Reihenfolge: siehe nummerieren.
    * Ergebnis: { pgn, games, dropped }.
    */
   function mergeCoursePgn(existingPgn, fresh, order) {
@@ -501,15 +557,20 @@
     for (const f of (fresh || [])) if (f && f.lessonId) neu.set(lower(f.lessonId), (f.games || []).map((x) => String(x.pgn || x).trim()).filter(Boolean));
     const pos = new Map((order || []).map((id, i) => [lower(id), i]));
     const eintraege = [];
+    const vorher = new Map();
     let alt = 0;
     for (const gm of splitGames(existingPgn)) {
       const id = tagOf(gm, ID_TAG);
       const lid = id ? lower(id) : null;
-      if (lid && neu.has(lid)) continue;
+      if (lid && neu.has(lid)) {
+        const k = lid + '|' + (tagOf(gm, LINE_TAG) || '1');
+        if (!vorher.has(k)) vorher.set(k, tagOf(gm, 'Round'));
+        continue;
+      }
       const also = new Set(((tagOf(gm, ALSO_TAG) || '').split(/[\s,]+/)).filter(Boolean).map(lower).filter((x) => !neu.has(x)));
       eintraege.push({ lid, pgn: setAlso(gm, new Set()), also, alt: alt++ });
     }
-    for (const [lid, games] of neu) for (const gm of games) eintraege.push({ lid, pgn: setAlso(gm, new Set()), also: new Set(), alt: alt++ });
+    for (const [lid, games] of neu) for (const gm of games) eintraege.push({ lid, pgn: setAlso(gm, new Set()), also: new Set(), alt: alt++, neu: true });
     const rang = (e) => (e.lid && pos.has(e.lid) ? pos.get(e.lid) : Infinity);
     const linie = (e) => Number(tagOf(e.pgn, LINE_TAG)) || 0;
     eintraege.sort((a, b) => (rang(a) - rang(b)) || (rang(a) === Infinity ? a.alt - b.alt : (linie(a) - linie(b)) || (a.alt - b.alt)));
@@ -542,7 +603,9 @@
       if (e.lid && e.lid !== ziel.lid) ziel.also.add(e.lid);
       for (const a of e.also) if (a !== ziel.lid) ziel.also.add(a);
     }
-    const games = eintraege.filter((e) => e.model || behalten.has(e)).map((e) => {
+    const bleibt = eintraege.filter((e) => e.model || behalten.has(e));
+    nummerieren(bleibt, vorher, rang, pos.size);
+    const games = bleibt.map((e) => {
       if (e.lid) e.also.delete(e.lid);
       return setAlso(e.pgn, e.also);
     });
@@ -550,7 +613,7 @@
   }
 
   const api = {
-    API_ORIGIN, SITE_ORIGIN, START_FEN, ID_TAG, ALSO_TAG, LINE_TAG, MODEL_CHAPTER, MAX_LINES, ENDPOINTS, MOVE_TYPES,
+    API_ORIGIN, SITE_ORIGIN, START_FEN, ID_TAG, ALSO_TAG, LINE_TAG, ORDER_TAG, MODEL_CHAPTER, MAX_LINES, ENDPOINTS, MOVE_TYPES,
     courseFromPath, isUuid, classifyUrl, lessonUrl, licensesUrl, courseDataUrl, parseLicenses, parseCourse, kindOf,
     isModelGame, lessonMoves, checkResponse, marks, nodeComment, cleanText, lessonToGames, splitGames, lineKeyOf,
     lessonIdsInPgn, mergeCoursePgn,

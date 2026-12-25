@@ -565,10 +565,15 @@
       const st2 = await mutate((s) => {   // frisch laden: könnte sich während der Abfrage geändert haben
         // Doppelte gegen den AKTUELLEN Stand prüfen (zwei Klicks kurz hintereinander).
         const da = new Set(s.queue.map(keyOf).concat(s.current && s.current.item ? [keyOf(s.current.item)] : []));
-        const neu = add.filter((x) => !da.has(keyOf(x)));
+        // Von einem Fehlgeschlagenen den Upload-Stand mitnehmen, auch wenn das Video von der Seite aus neu eingereiht wird.
+        const stand = new Map(s.errors.filter((e) => e.resume).map((e) => [e.source + ':' + e.vimeoId, e.resume]));
+        const neu = add.filter((x) => !da.has(keyOf(x)))
+          .map((x) => (!x._resume && stand.has(keyOf(x)) ? Object.assign({}, x, { _resume: stand.get(keyOf(x)) }) : x));
         s.queue = s.queue.concat(neu);
         added = neu.length;
-        s.errors = s.errors.filter((e) => !neu.some((a) => keyOf(a) === (e.source + ':' + e.vimeoId)));
+        // Aus der Fehlerliste fällt erst, was wirklich weiterläuft: eingereiht, schon in der Warteschlange oder in RookHub.
+        const erledigt = new Set(neu.map(keyOf).concat(alle.filter((x) => x && (da.has(keyOf(x)) || known.has(keyOf(x)))).map(keyOf)));
+        s.errors = s.errors.filter((e) => !erledigt.has(e.source + ':' + e.vimeoId));
       // Vom Pausier-Schutz angehalten: neue Videos nur einreihen, nicht von selbst weiterlaufen (Fortsetzen von Hand).
         if (neu.length && s.stopReason !== 'provider_blocked' && s.stopReason !== 'provider_streak') { s.running = true; s.stopReason = null; }
       });
@@ -668,15 +673,11 @@
       }
       if (a === 'clearQueue') return mutate((s) => { if (!s.queue.length) return false; s.queue = []; });
       if (a === 'retryOne') {
+        // Der Eintrag bleibt in der Liste, bis enqueue ihn eingereiht hat — scheitert das (RookHub nicht erreichbar, Token
+        // ungültig), ist weder er noch sein Upload-Stand weg, und der Fehler geht ans Popup.
         const k = String(msg.key || '');
-        let item = null;
-        await mutate((s) => {
-          const e = s.errors.find((x) => x.item && !istWeg(x) && keyOf(x.item) === k);
-          if (!e) return false;
-          item = Object.assign({}, e.item, { _resume: e.resume || null });
-          s.errors = s.errors.filter((x) => x !== e);
-        });
-        if (item) return enqueue([item]);
+        const e = (await load()).errors.find((x) => x.item && !istWeg(x) && keyOf(x.item) === k);
+        if (e) return enqueue([Object.assign({}, e.item, { _resume: e.resume || null })]);
         return load();
       }
       if (a === 'providerBlocked') {
@@ -694,8 +695,7 @@
         return load();
       }
       if (a === 'retry') {
-        let items = [];
-        await mutate((s) => { items = s.errors.filter((e) => e.item && !istWeg(e)).map((e) => Object.assign({}, e.item, { _resume: e.resume || null })); s.errors = s.errors.filter(istWeg); });
+        const items = (await load()).errors.filter((e) => e.item && !istWeg(e)).map((e) => Object.assign({}, e.item, { _resume: e.resume || null }));
         if (items.length) return enqueue(items);
         return load();
       }

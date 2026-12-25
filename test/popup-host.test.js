@@ -29,7 +29,7 @@ function element(id) {
 }
 const text = (el) => [el.textContent || ''].concat((el.kinder || []).map((k) => (k && typeof k === 'object' ? text(k) : String(k)))).join(' ');
 
-async function popup({ url, storage, markiert, videoState }) {
+async function popup({ url, storage, markiert, videoState, videoAntwort }) {
   const elemente = {};
   const log = { executeScript: 0, closed: 0, worker: [] };
   const chrome = {
@@ -50,7 +50,7 @@ async function popup({ url, storage, markiert, videoState }) {
         else if (msg.type === 'rookhub-fetch') a = { ok: true, status: 204, body: null };
         else if (msg.type === 'rc-video' && msg.action === 'available') a = { available: true, reason: 'ok' };
         else if (msg.type === 'rc-video' && msg.action === 'state') a = videoState || { running: false, queue: [], current: null, done: [], errors: [] };
-        else if (msg.type === 'rc-video') { log.worker.push(msg); a = videoState; }
+        else if (msg.type === 'rc-video') { log.worker.push(msg); a = videoAntwort ? videoAntwort(msg) : videoState; }
         else if (msg.type === 'rookhub-pair-state') a = { state: 'idle' };
         if (cb) setImmediate(() => cb(a));
       },
@@ -136,6 +136,24 @@ test('Videos: Pausier-Schutz deutlich (roter Kasten, Anbieter + Status), Fortset
   assert.strictEqual(lauf.el('vd-info')['aria-label'], lauf.el('vd-info').title);
   assert.ok(!/video\.note/.test(lies('popup.html')), 'alte Fußzeile entfernt');
   assert.match(lies('popup.html'), /id="vd-info"[^>]*tabindex="0"/);
+});
+
+test('Fehlgeschlagene erneut: scheitert es, steht der Grund im Popup, bis es klappt', async () => {
+  const st = { running: false, queue: [], current: null, done: [], errors: [{ item: { source: 'chessly', vimeoId: '9', lessonTitle: 'Kaputt' }, vimeoId: '9', error: 'HTTP 502' }] };
+  let antwort = { error: 'RookHub: token invalid (401)' };
+  const p = await popup({ url: 'https://chessly.com/courses/x', storage: Object.assign({ rcVdQueueOpen: true }, GAST), videoState: st, videoAntwort: () => antwort });
+  const einzeln = () => p.el('vd-queue').kinder.find((z) => z.className === 'vd-q err').kinder.find((k) => k.textContent === 'erneut');
+  p.el('vd-retry').klick();
+  await p.ruhe();
+  assert.match(p.el('vd-extra').textContent, /Fehlgeschlagen: RookHub: token invalid \(401\)/);
+  antwort = { added: 1 };
+  einzeln().klick();
+  await p.ruhe();
+  assert.doesNotMatch(p.el('vd-extra').textContent, /token invalid/);
+  antwort = null;   // Hintergrund antwortet nicht
+  einzeln().klick();
+  await p.ruhe();
+  assert.match(p.el('vd-extra').textContent, /Hintergrund der Erweiterung nicht erreichbar/);
 });
 
 test('Warteschlange ausklappbar (v1.88.8): Gesamtzeit, Liste mit ✕/↑, Fehlgeschlagene mit „erneut", Zustand gemerkt', async () => {

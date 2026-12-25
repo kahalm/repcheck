@@ -36,7 +36,10 @@ hat seit v1.81.0 eine eigene Welt — Abschnitt „chessly.com (Chessly 2.0)" un
   Knoten, die schon auf dem Weg liegen (Zugumstellungs-Schleifen), werden nicht erneut betreten; unspielbare Züge (chess.js)
   schneiden ihren Ast ab. **Doppelte Linien**: beim Zusammenführen fällt jede Linie weg, die gleich einer früheren oder Teilfolge
   einer anderen ist (Drills wiederholen die Studies); ihre Lektion wandert in `[ChesslyAlsoIn]` der Partie, die sie enthält, damit
-  das inkrementelle Holen (`lessonIdsInPgn`) sie nicht erneut abruft. **Musterpartien** (Modul/Lektion „Model Game(s)"): EINE
+  das inkrementelle Holen (`lessonIdsInPgn`) sie nicht erneut abruft. **Nummern** (`nummerieren` in `mergeCoursePgn`): `[Round]`
+  ist je Linie fest — Vorhandenes behält sie, eine neu geholte Lektion bekommt ihre alten wieder, Neues eine freie; die Stelle
+  im Kurs (Lektion.Linie) steht in `[ChesslyOrder]`; was die Kursstruktur (noch) nicht kennt (Teil-Mitschnitt), folgt dahinter. RookHub erkennt eine Linie an `[ChesslyLessonId]` + `[ChesslyLine]` (bzw.
+  `[ChesslyVariationId]`) und ihrem Inhalt und sortiert nach `[ChesslyOrder]`; ohne die Kopfzeile gilt `[Round]`. **Musterpartien** (Modul/Lektion „Model Game(s)"): EINE
   Partie je Lektion mit Nebenlinien als PGN-Varianten, `[Black "Model Games"]` — RookHub nimmt solche Kapitel aus Trainingslinien
   und Abweichungen heraus (`TrainingLinesService.IsGamesOrExercisesChapter`).
 - **RookHub**: `course-import` mit `source: 'chessly'`, `courseId` = Kurs-UUID, `kind` aus GameStage/Kursname

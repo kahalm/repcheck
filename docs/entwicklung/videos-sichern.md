@@ -64,6 +64,10 @@ RookHub. Ausführlich: `docs/video-archiv.md`. Kurz:
   zählt Vimeos Angabe). „Kurs neu einlesen“ (`readAgain`) übergeht die Liste. Nummern hängen am Zugang des Kontos (Kurs 19145:
   erst Kurzfassungen, später andere Nummern) → `looksLikeClip` löst EIN getCourse zum Nachsehen aus. Vimeo 404/410 an der Config →
   Fehlercode `video_gone`: kein „erneut“, kein Wiedereinreihen außer nach „Kurs neu einlesen“; der Pausier-Schutz zählt ihn weiter mit.
+- **Fehlgeschlagene erneut** (`retry`/`retryOne`): die Einträge bleiben samt Upload-Stand (`resume`) in der Fehlerliste, bis
+  `enqueue` sie eingereiht hat; entfernt wird dort auch, was RookHub schon kennt oder was schon wartet. Scheitert das Einreihen
+  (RookHub nicht erreichbar, Token ungültig), steht der Grund im Popup (`vdErneut`). Auch ein von der Seite neu eingereihtes
+  Video nimmt den Stand seines Fehlgeschlagenen mit.
 - **v1.93.0 Tempo** (Wunsch 21.12.2026): Auswahl 0,5x–2x im Popup, Vorgabe 1x. Obergrenze NUR in `MAX_SPEED` (lib/video-pacing.js),
   jeder Lesezugriff über `normalizeSpeed` — nicht anheben, kein freies Feld. 429 → zurück auf 1x mit Hinweis (`speedReset`).
 - **Rechte**: neu `declarativeNetRequestWithHostAccess` (Sitzungsregel Id 9417 nur für `tabIds: [-1]` und

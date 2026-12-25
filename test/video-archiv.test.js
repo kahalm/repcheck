@@ -255,6 +255,7 @@ function welt(opts) {
       (server.reports = server.reports || []).push(JSON.parse(init.body));
       return o.reportStatus ? resp(o.reportStatus, '') : resp(200, { ok: true });
     }
+    if (p === '/api/extension/videos/known' && server.knownFail) return resp(server.knownFail, '');
     if (p === '/api/extension/videos/known') { const b = JSON.parse(init.body); return resp(200, { known: b.vimeoIds.filter((x) => server.known.has(x)) }); }
     if (p === '/api/extension/videos/uploads' && init.method === 'POST') {
       const b = JSON.parse(init.body);
@@ -790,6 +791,38 @@ test('Warteschlange bearbeiten (v1.88.8): entfernen, vorziehen, nur Warteschlang
   assert.strictEqual(r.added, 1);
   assert.strictEqual(w.store.rcVideoArchiv.errors.length, 0);
   assert.deepStrictEqual(w.store.rcVideoArchiv.queue.map((x) => x.vimeoId), ['2000000009']);
+});
+
+test('Fehlgeschlagene erneut: Einträge samt Upload-Stand bleiben, bis sie eingereiht sind', async () => {
+  const fehler = (id, resume) => ({ item: Object.assign({}, ITEM, { vimeoId: id }), source: 'chessly', vimeoId: id, error: 'HTTP 502', resume });
+  const stand = { uploadId: 'u1', video: 100, audio: 50 };
+  for (const [status, aktion] of [[401, 'retry'], [500, 'retry'], [401, 'retryOne'], [500, 'retryOne']]) {
+    const w = welt();
+    w.server.knownFail = status;
+    w.store.rcVideoArchiv = { running: false, queue: [], current: null, done: [], errors: [fehler('2000000009', stand), fehler('2000000008', null)] };
+    await assert.rejects(w.archiv.handle({ action: aktion, key: 'chessly:2000000009' }), aktion + ' ' + status);
+    assert.deepStrictEqual(w.store.rcVideoArchiv.errors.map((e) => [e.vimeoId, e.resume]), [['2000000009', stand], ['2000000008', null]], aktion + ' ' + status);
+    assert.strictEqual(w.store.rcVideoArchiv.queue.length, 0);
+  }
+  // Danach klappt es: eingereiht mit Upload-Stand, aus der Fehlerliste raus. Was RookHub schon kennt, ist erledigt.
+  const w = welt();
+  w.server.known.add('2000000008');
+  w.store.rcVideoArchiv = { running: false, stopReason: 'provider_blocked', queue: [], current: null, done: [], errors: [fehler('2000000009', stand), fehler('2000000008', null)] };
+  const r = await w.archiv.handle({ action: 'retry' });
+  assert.deepStrictEqual([r.added, r.known], [1, 1]);
+  assert.deepStrictEqual(w.store.rcVideoArchiv.errors, []);
+  assert.deepStrictEqual(w.store.rcVideoArchiv.queue.map((x) => [x.vimeoId, x._resume]), [['2000000009', stand]]);
+});
+
+test('Von der Seite neu eingereiht: ein Fehlgeschlagener behält seinen Upload-Stand; schon Wartendes bleibt nicht als Fehler stehen', async () => {
+  const w = welt();
+  const stand = { uploadId: 'u1', video: 100, audio: 50 };
+  const e = (it, resume) => ({ item: it, source: it.source, vimeoId: it.vimeoId, error: 'x', resume });
+  w.store.rcVideoArchiv = { running: false, stopReason: 'provider_blocked', queue: [ITEM3], current: null, done: [], errors: [e(ITEM2, stand), e(ITEM3, null)] };
+  await w.archiv.handle({ action: 'enqueue', items: [ITEM2, ITEM3], referer: 'https://chessly.com/' });
+  const st = w.store.rcVideoArchiv;
+  assert.deepStrictEqual(st.queue.map((x) => [x.vimeoId, x._resume || null]), [[ITEM3.vimeoId, null], [ITEM2.vimeoId, stand]]);
+  assert.deepStrictEqual(st.errors, []);
 });
 
 test('Dauer aus den Kursdaten (v1.88.8): chessly liefert sie, Chessables getList (bisher) nicht', () => {

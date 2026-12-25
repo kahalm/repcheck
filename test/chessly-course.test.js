@@ -190,6 +190,42 @@ test('Zusammenführen: neue Lektion ersetzt alte, Drill-Duplikate fallen weg (Ch
   assert.strictEqual(Ly.lessonIdsInPgn(r3.pgn).size, 3);
 });
 
+// Runden und Reihenfolge im zusammengeführten Stand: [Lektion (letzte Ziffer), Round, ChesslyOrder].
+const nummern = (pgn) => Ly.splitGames(pgn).map((g) => ['ChesslyLessonId', 'Round', 'ChesslyOrder'].map((k) => {
+  const m = new RegExp('\\[' + k + ' "([^"]*)"\\]').exec(g); return m ? m[1] : null;
+}));
+const partie = (id, runde, linie, zuege) => ({ pgn: '[Event "K"]\n[Round "' + runde + '"]\n[White "L ' + id + '"]\n[ChesslyLessonId "' + id + '"]\n[ChesslyLine "' + linie + '"]\n\n' + zuege + ' *' });
+
+test('Zusammenführen: eine eingefügte Lektion behält die Runden der anderen, die Reihenfolge steht in ChesslyOrder', () => {
+  const alt = Ly.mergeCoursePgn('', [{ lessonId: 'a', games: [partie('a', '1.1', 1, '1. e4'), partie('a', '1.2', 2, '1. d4')] }, { lessonId: 'b', games: [partie('b', '2.1', 1, '1. c4')] }], ['a', 'b']);
+  assert.deepStrictEqual(nummern(alt.pgn), [['a', '1.1', '1.1'], ['a', '1.2', '1.2'], ['b', '2.1', '2.1']]);
+  const neu = Ly.mergeCoursePgn(alt.pgn, [{ lessonId: 'n', games: [partie('n', '2.1', 1, '1. Nf3'), partie('n', '2.2', 2, '1. b3')] }], ['a', 'n', 'b']);
+  assert.deepStrictEqual(nummern(neu.pgn), [['a', '1.1', '1.1'], ['a', '1.2', '1.2'], ['n', '3.1', '2.1'], ['n', '3.2', '2.2'], ['b', '2.1', '3.1']]);
+  assert.strictEqual(Ly.mergeCoursePgn(neu.pgn, [], ['a', 'n', 'b']).pgn, neu.pgn);
+});
+
+test('Zusammenführen: neu geholte Lektion bekommt ihre alten Runden wieder, doppelte Runden im alten Stand werden eindeutig', () => {
+  const stand = [partie('a', '1.1', 1, '1. e4'), partie('n', '2.1', 1, '1. Nf3'), partie('b', '2.1', 1, '1. c4')].map((g) => g.pgn).join('\n\n');
+  const r = Ly.mergeCoursePgn(stand, [{ lessonId: 'a', games: [partie('a', '4.1', 1, '1. e4 e5')] }], ['a', 'n', 'b']);
+  assert.deepStrictEqual(nummern(r.pgn), [['a', '1.1', '1.1'], ['n', '2.1', '2.1'], ['b', '3.1', '3.1']]);
+  // Die Lektion hat eine Linie weniger: deren Nummer bekommt keine andere Linie.
+  const w = Ly.mergeCoursePgn(stand, [{ lessonId: 'n', games: [] }, { lessonId: 'z', games: [partie('z', '2.1', 1, '1. b3')] }], ['a', 'z', 'b']);
+  assert.deepStrictEqual(nummern(w.pgn), [['a', '1.1', '1.1'], ['z', '3.1', '2.1'], ['b', '2.1', '3.1']]);
+  // Musterpartie/Quiz: eine Nummer ohne Linie; Unbekanntes steht hinter dem Bekannten.
+  const q = Ly.mergeCoursePgn(stand, [{ lessonId: 'q', games: [{ pgn: '[Event "K"]\n[Round "1"]\n[ChesslyLessonId "q"]\n[ChesslyLessonType "Quiz"]\n\n1. e4 *' }] }], ['q', 'a', 'n']);
+  assert.deepStrictEqual(nummern(q.pgn), [['q', '1', '1'], ['a', '1.1', '2.1'], ['n', '2.1', '3.1'], ['b', '3.1', '4.1']]);
+});
+
+test('Zusammenführen: erst nur ein späteres Kapitel mitgeschnitten, dann der ganze Kurs — jede Linie mit eigener Runde', () => {
+  const quiz = (id, runde, zuege) => ({ pgn: '[Event "K"]\n[Round "' + runde + '"]\n[White "' + id + '"]\n[ChesslyLessonId "' + id + '"]\n[ChesslyLessonType "Quiz"]\n\n' + zuege + ' *' });
+  const teil = Ly.mergeCoursePgn('', [{ lessonId: 'c', games: [quiz('c', '1', '1. c4')] }], ['c', 'd']);
+  const voll = Ly.mergeCoursePgn(teil.pgn, [{ lessonId: 'a', games: [quiz('a', '1', '1. e4')] }, { lessonId: 'd', games: [quiz('d', '4', '1. d4')] }], ['a', 'b', 'c', 'd']);
+  assert.deepStrictEqual(nummern(voll.pgn), [['a', '2', '1'], ['c', '1', '3'], ['d', '4', '4']]);
+  // Danach wieder nur ein Teil bekannt: nichts fehlt, das Unbekannte steht dahinter, keine Runde ändert sich.
+  const spaeter = Ly.mergeCoursePgn(voll.pgn, [{ lessonId: 'd', games: [quiz('d', '2', '1. d4 d5')] }], ['c', 'd']);
+  assert.deepStrictEqual(nummern(spaeter.pgn), [['c', '1', '1'], ['d', '4', '2'], ['a', '2', '3']]);
+});
+
 test('Antwortprüfung: Form, Anmeldung, Sperrseite', () => {
   const ok = JSON.stringify(drill);
   assert.strictEqual(Ly.checkResponse('lesson', ok, 200, Cc, Crawl), null);

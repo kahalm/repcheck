@@ -39,6 +39,7 @@ const VD_PHASEN = { start: 'video.phase.start', config: 'video.phase.config', su
 const VD_STOPP = { auth: 'video.err.auth', not_connected: 'video.err.not_connected' };
 let vdAvailable = false;              // verbundene RookHub-Instanz (Konto oder Gast) hat die Video-Endpunkte (Hintergrund: action 'available')
 let vdNeedsGuest = false;             // weder Token noch Gast: Box auf Kursseiten trotzdem zeigen, Klick legt nach Zustimmung einen Gast an (v1.87.1)
+let vdErneutFehler = null;            // „erneut“ ging nicht (Text) — die Einträge stehen dann noch in der Fehlerliste
 let vdTabId = null, vdPage = null, vdState = null, vdBoxFuerTab = false, vdMineUrl = null;
 
 function vdWorker(action, extra) {
@@ -130,11 +131,18 @@ function vdQueueRender(q, fehler) {
       const z = document.createElement('div'); z.className = 'vd-q err';
       const ti = document.createElement('span'); ti.className = 'vd-q-title'; ti.textContent = (e.item ? vdTitel(e.item) : (e.title || e.vimeoId)); ti.title = ti.textContent + ' — ' + vdFehlerText(e);
       z.appendChild(ti);
-      if (e.item && !vdWeg(e)) z.appendChild(vdKnopf(t('video.q.retry'), t('video.q.retry'), async () => { await vdWorker('retryOne', { key: vdKeyOf(e.item) }); vdState = await vdWorker('state'); vdRender(); }));
+      if (e.item && !vdWeg(e)) z.appendChild(vdKnopf(t('video.q.retry'), t('video.q.retry'), () => vdErneut('retryOne', { key: vdKeyOf(e.item) })));
       zeilen.push(z);
     }
   }
   VD_QUEUE.replaceChildren(...zeilen);
+}
+// Fehlgeschlagene erneut einreihen; geht das nicht, steht der Grund in der Box, bis der nächste Versuch klappt.
+async function vdErneut(action, extra) {
+  const r = await vdWorker(action, extra);
+  vdErneutFehler = !r ? t('video.err.worker') : r.error ? String(r.error) : null;
+  vdState = await vdWorker('state');
+  vdRender();
 }
 function vdQueueToggle() {
   vdQueueOpen = !vdQueueOpen;
@@ -234,6 +242,7 @@ function vdRender() {
   const geteilt = fertig.filter((d) => d && d.claimed);
   if (geteilt.length) { const l = geteilt[geteilt.length - 1]; extra.push(t('video.claimed', { count: geteilt.length, title: l.title || l.vimeoId })); }
   if (fehler.length) { const l = fehler[fehler.length - 1]; extra.push(t('video.errors', { count: fehler.length, title: l.title || l.vimeoId, error: vdFehlerText(l) })); }
+  if (vdErneutFehler) extra.push(t('video.err.failed', { error: vdErneutFehler }));
   VD_EXTRA.textContent = extra.join('\n');
   VD_EXTRA.className = gesperrt ? 'ci-alert' : 'small-note';
   vdZeig(VD_EXTRA, extra.length > 0);
@@ -295,7 +304,7 @@ VD_CANCELALL.addEventListener('click', async () => { vdToPage('stop'); vdState =
 VD_LIVE.addEventListener('click', vdQueueToggle);
 VD_LIVE.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { if (e.preventDefault) e.preventDefault(); vdQueueToggle(); } });
 VD_SPEED.addEventListener('change', async () => { vdState = await vdWorker('setSpeed', { speed: Number(VD_SPEED.value) }); vdRender(); });
-VD_RETRY.addEventListener('click', async () => { await vdWorker('retry'); vdState = await vdWorker('state'); vdRender(); });
+VD_RETRY.addEventListener('click', () => vdErneut('retry'));
 VD_CLEAR.addEventListener('click', async () => { vdState = await vdWorker('clearList'); vdRender(); });
 VD_RESUME.addEventListener('click', async () => { vdState = await vdWorker('resume'); vdRender(); });
 VD_MINE.addEventListener('click', (e) => { e.preventDefault(); if (vdMineUrl) chrome.tabs.create({ url: vdMineUrl }); });
