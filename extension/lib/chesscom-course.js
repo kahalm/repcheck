@@ -202,6 +202,23 @@
     return flatten(items).replace(/[{}]/g, (c) => (c === '{' ? '(' : ')'));
   }
 
+  // ---- Unvollständig gelesene Teile ----
+  // Kann RepCheck einen Zug nicht lesen (oder sprengt eine Lektion die Liniengrenze), endet die Linie dort. Solche Partien tragen
+  // [RepCheckPartial "<Fassung des Lesers>"]: der Lauf nennt sie am Ende, und erst eine neuere Fassung des Lesers holt sie noch
+  // einmal — dieselbe Fassung käme jedes Mal zum selben Ergebnis, der Abruf wäre umsonst. Ändert sich am Lesen der Züge etwas,
+  // das Lücken schließt, PARSER_VERSION erhöhen. Auch für old.chessly.com und chessly.com.
+  const PARSER_VERSION = 1;
+  const PARTIAL_TAG = 'RepCheckPartial';
+  const PARTIAL_RE = new RegExp('^\\s*\\[' + PARTIAL_TAG + '\\s+"(\\d+)"\\]', 'm');
+  /** Ergebnis von trainingToGame/lessonToGames/studyToGames mit Lücken? */
+  function isPartial(res) { return !!res && (res.skipped > 0 || !!res.truncated); }
+  /** Kopfzeilen-Paare für ein Ergebnis: [] oder [[RepCheckPartial, Fassung]]. */
+  function partialHeader(res) { return isPartial(res) ? [[PARTIAL_TAG, String(PARSER_VERSION)]] : []; }
+  /** Fassung, mit der eine Partie unvollständig gelesen wurde; null = vollständig. */
+  function partialVersionOf(game) { const m = PARTIAL_RE.exec(String(game || '')); return m ? Number(m[1]) : null; }
+  /** Unvollständig aus einer älteren Fassung des Lesers → neu holen. */
+  function isOutdatedPartial(game) { const v = partialVersionOf(game); return v != null && v < PARSER_VERSION; }
+
   // ---- Variante → PGN ----
 
   function headerValue(v) { return String(v == null ? '' : v).replace(/[\\"]/g, (c) => '\\' + c).replace(/[\r\n]+/g, ' '); }
@@ -270,7 +287,7 @@
       ['Result', '*'],
       ['ChesscomVariationId', String(v.id).toLowerCase()],
       ['ChesscomChapterId', v.chapterId ? String(v.chapterId).toLowerCase() : ''],
-    ].filter(([, val]) => val !== '');
+    ].filter(([, val]) => val !== '').concat(partialHeader({ skipped }));
     if (fen !== START_FEN) kopf.push(['SetUp', '1'], ['FEN', fen]);
     const pgn = kopf.map(([k, val]) => '[' + k + ' "' + headerValue(val) + '"]').join('\n') + '\n\n'
       + (teile.length ? teile.join(' ') + ' ' : '') + '*';
@@ -291,14 +308,14 @@
     return m ? m[1].toLowerCase() : null;
   }
 
-  /** Ids der Varianten, die ein (in RookHub gespeichertes) Kurs-PGN schon enthält. */
+  /** Ids der Varianten, die ein (in RookHub gespeichertes) Kurs-PGN schon enthält (ohne veraltete unvollständige). */
   function variationIdsInPgn(pgn) {
-    return new Set(splitGames(pgn).map(variationIdOf).filter(Boolean));
+    return new Set(splitGames(pgn).filter((g) => !isOutdatedPartial(g)).map(variationIdOf).filter(Boolean));
   }
 
   /**
    * Alter Stand + neu geholte Varianten → ein PGN. `fresh` = [{ variationId, pgn }]; eine neue Fassung ersetzt die alte
-   * derselben Variante. Reihenfolge = `order` (Variantenreihenfolge des Kurses), Unbekanntes danach in alter Reihenfolge.
+   * derselben Variante — außer sie ist unvollständig und die alte nicht. Reihenfolge = `order` (Variantenreihenfolge des Kurses), Unbekanntes danach in alter Reihenfolge.
    */
   function mergeCoursePgn(existingPgn, fresh, order) {
     const byId = new Map();
@@ -307,7 +324,12 @@
       const id = variationIdOf(g);
       if (id) byId.set(id, g); else ohneId.push(g);
     }
-    for (const f of (fresh || [])) if (f && f.variationId && f.pgn) byId.set(String(f.variationId).toLowerCase(), String(f.pgn).trim());
+    for (const f of (fresh || [])) {
+      if (!f || !f.variationId || !f.pgn) continue;
+      const id = String(f.variationId).toLowerCase();
+      if (byId.has(id) && partialVersionOf(f.pgn) != null && partialVersionOf(byId.get(id)) == null) continue;
+      byId.set(id, String(f.pgn).trim());
+    }
     const reihenfolge = (order || []).map((x) => String(x).toLowerCase());
     const pos = new Map(reihenfolge.map((id, i) => [id, i]));
     const ids = [...byId.keys()];
@@ -373,6 +395,15 @@
   const BACKOFF_BASE_MS = 3000;
   const SAVE_EVERY = 10;
 
+  // Zwischenspeichern darf ausfallen (RookHub startet neu, kurz kein Netz): die Partien bleiben im Speicher und gehen beim
+  // nächsten Mal mit. Nach MAX_SAVE_FAILS Ausfällen in Folge endet der Lauf, sonst sammelte sich zu viel Ungesichertes an.
+  const MAX_SAVE_FAILS = 3;
+  function saveMayRecover(e) {
+    if (!e || e.notConnected || e.contextInvalidated || e.tokenInvalid || e.courseTooLarge) return false;
+    const s = Number(e.status) || 0;
+    return s === 0 || s === 408 || s === 429 || s >= 500;
+  }
+
   function retryAfterMs(header, now) {
     if (header == null || header === '') return null;
     const secs = Number(header);
@@ -388,12 +419,13 @@
    *   - bei 429/5xx bis zu MAX_ATTEMPTS Versuche mit Retry-After bzw. Backoff (6/12/24/30 s),
    *   - jede Antwort wird geprüft (checkRpcResponse); passt eine nicht, endet der Lauf mit `unexpected`,
    *   - schon in RookHub liegende Varianten (`skipIds`) und nicht freigeschaltete werden nicht geholt,
-   *   - alle SAVE_EVERY Varianten `save(games)` (unterwegs sichern), `shouldStop()` beendet nach dem laufenden Abruf.
+   *   - alle SAVE_EVERY Varianten `save(games)` (unterwegs sichern; ein vorübergehender Fehler beendet den Lauf nicht, das
+   *     Ungesicherte geht beim nächsten Mal mit — ein bleibender wie „Token ungültig" beendet ihn sofort), `shouldStop()` beendet nach dem laufenden Abruf.
    * deps: { variations, skipIds, fetchTraining(v) → { status, text, retryAfter, cfMitigated }, toGame(text, v) → game|null,
    *         pauseMs, sleep, shouldStop, onProgress, onThrottle, save, Crawl, saveEvery, backoffBaseMs, random,
    *         check(r, v) → null|Fehler (Standard: checkRpcResponse 'training'), endpoint (Name in der Meldung) }
    * Auch für old.chessly.com (chessly-activity.js: Lektionen statt Varianten, eigene Prüfung).
-   * Ergebnis: { games, fetched, total, stopped, unexpected, auth, error }.
+   * Ergebnis: { games, fetched, total, partial (davon unvollständig gelesen), stopped, unexpected, auth, error }.
    */
   async function runCrawl(deps) {
     const d = deps || {};
@@ -403,12 +435,19 @@
     const rnd = typeof d.random === 'function' ? d.random : Math.random;
     const base = d.backoffBaseMs != null ? d.backoffBaseMs : BACKOFF_BASE_MS;
     const saveEvery = d.saveEvery > 0 ? d.saveEvery : SAVE_EVERY;
-    const res = { games: [], fetched: 0, total: todo.length, stopped: false, unexpected: null, auth: false, error: null };
-    let unsaved = 0;
-    const sichern = async () => {
-      if (!unsaved || typeof d.save !== 'function') return;
-      unsaved = 0;
-      await d.save(res.games.slice());
+    const res = { games: [], fetched: 0, total: todo.length, partial: 0, stopped: false, unexpected: null, auth: false, error: null };
+    let unsaved = 0, naechstes = saveEvery, ausfaelle = 0, endgueltig = false;
+    const sichern = async (unterwegs) => {
+      if (!unsaved || endgueltig || typeof d.save !== 'function') return;
+      try {
+        await d.save(res.games.slice());
+      } catch (e) {
+        endgueltig = !saveMayRecover(e);
+        if (!unterwegs || endgueltig || ++ausfaelle >= MAX_SAVE_FAILS) throw e;
+        naechstes = unsaved + saveEvery;
+        return;
+      }
+      unsaved = 0; naechstes = saveEvery; ausfaelle = 0;
     };
     try {
       for (let i = 0; i < todo.length; i++) {
@@ -439,9 +478,9 @@
         }
         const game = typeof d.toGame === 'function' ? d.toGame(r.text, v) : null;
         res.fetched++;
-        if (game) { res.games.push(game); unsaved++; }
+        if (game) { res.games.push(game); unsaved++; if (isPartial(game)) res.partial++; }
         if (typeof d.onProgress === 'function') d.onProgress({ done: i + 1, total: todo.length, variation: v });
-        if (unsaved >= saveEvery) await sichern();
+        if (unsaved >= naechstes) await sichern(true);
       }
     } catch (e) {
       res.error = e;
@@ -454,8 +493,8 @@
   const api = {
     RPC_PATH, RPC_METHODS, TOKEN_KEY, TOKEN_EXPIRY_KEY, SESSION_KEY, START_FEN, RETRYABLE, MAX_ATTEMPTS, SAVE_EVERY,
     courseFromPath, classifyRpc, readAccessToken, learningSessionIdFor, sessionRequest, parseSession, isFetchable,
-    cleanText, commentText, trainingToGame, fullFen, splitGames, variationIdsInPgn, mergeCoursePgn,
-    looksLikeChallenge, checkRpcResponse, retryAfterMs, runCrawl,
+    cleanText, commentText, trainingToGame, fullFen, splitGames, variationIdsInPgn, PARSER_VERSION, PARTIAL_TAG, isPartial, partialHeader, partialVersionOf, isOutdatedPartial, mergeCoursePgn,
+    looksLikeChallenge, checkRpcResponse, retryAfterMs, runCrawl, MAX_SAVE_FAILS,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.RepCheckChesscomCourse = api;

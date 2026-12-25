@@ -188,3 +188,25 @@ test('Gast mit ungültigem Token: kein „Erneuern", sondern „Konto verbinden"
   assert.strictEqual(p.el('status-side').kinder[0].textContent, 'Konto verbinden');
   assert.strictEqual(p.pairs().length, 0);
 });
+
+test('laufendes Verbinden mit einer anderen Adresse: das Adressfeld zeigt sie, gespeichert bleibt die bisherige', async () => {
+  const p = await popup({ storage: KONTO(), repertoires: nurNeu, pairState: { state: 'waitingLogin', url: 'https://neu.example' } });
+  assert.strictEqual(p.el('conn-url').value, 'https://neu.example');
+  assert.strictEqual(p.storage.rookhubConfig.url, RH);
+});
+
+test('„Token von Hand": geprüft wird die eingetippte Adresse, als Prüfung gekennzeichnet, vor dem Speichern', async () => {
+  let beimPruefen = null;
+  const p = await popup({ storage: KONTO(), repertoires: (tok) => {
+    if (tok === 'rkh_neu' && !beimPruefen) beimPruefen = JSON.parse(JSON.stringify(p.storage.rookhubConfig));
+    return nurNeu(tok);
+  } });
+  p.el('conn-url').value = 'https://neu.example';
+  p.el('conn-token').value = 'rkh_neu';
+  p.el('conn-save').klick();
+  await p.ruhe();
+  const m = p.gesendet.find((x) => x.type === 'rookhub-fetch' && x.url.startsWith('https://neu.example/'));
+  assert.strictEqual(m.probe, true);
+  assert.deepStrictEqual(beimPruefen, KONTO().rookhubConfig);
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(p.storage.rookhubConfig)), { url: 'https://neu.example', token: 'rkh_neu' });
+});

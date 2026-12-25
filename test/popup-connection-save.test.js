@@ -1,9 +1,8 @@
 'use strict';
 
-// „Token von Hand" → Speichern (popup-connection.js). S1-009 (Delta-Review 2026-11-09): URL und Token wurden vor der
-// Prüfung nach chrome.storage.local geschrieben (nötig für die Egress-Allowlist des Workers) und bei einem Fehlschlag
-// stehen gelassen — beim nächsten Öffnen stand „Verbunden", und der bisher gültige Token war überschrieben. Seit
-// 1.74.1 kommt bei einem Fehlschlag der alte Stand zurück. Getestet wird die ausgelieferte Datei mit Attrappen.
+// „Token von Hand" → Speichern (popup-connection.js): geprüft wird zuerst, gespeichert erst nach einer erfolgreichen
+// Prüfung. Ein Popup endet beim Klick daneben mitten im Ablauf — bis dahin darf an der bisherigen Verbindung nichts geändert
+// sein. Getestet wird die ausgelieferte Datei mit Attrappen.
 
 const test = require('node:test');
 const assert = require('node:assert');
@@ -33,7 +32,7 @@ function ladePopup({ gespeichert, pruefung }) {
     document, chrome,
     t: (k) => k,
     repaintHooks: [],
-    fetchRookhubRepertoires: async (cfg) => { geprueft.push({ ...store.rookhubConfig }); return pruefung(cfg); },
+    checkRookhubConnection: async (cfg) => { geprueft.push({ cfg, gespeichert: store.rookhubConfig }); return pruefung(cfg); },
     refreshStatus: () => {},
     getActiveTab: async () => null,
     showSettings: () => {},
@@ -46,18 +45,27 @@ function ladePopup({ gespeichert, pruefung }) {
 
 const ALT = { url: 'https://rookhub.oberschmid.homes', token: 'rkh_alt', tokenId: 7 };
 
-test('S1-009: scheitert die Prüfung (401), bleibt die alte Config samt tokenId stehen', async () => {
+test('scheitert die Prüfung (401), bleibt die alte Config samt tokenId stehen — auch während der Prüfung', async () => {
   const p = ladePopup({ gespeichert: ALT, pruefung: async () => { throw new Error('err.tokenInvalid'); } });
   p.els['conn-url'].value = 'rookhub.oberschmid.home';   // Tippfehler
   p.els['conn-token'].value = 'rkh_neu';
   await p.speichern();
-  assert.deepStrictEqual(p.geprueft, [{ url: 'https://rookhub.oberschmid.home', token: 'rkh_neu' }],
-    'während der Prüfung muss die neue Adresse eingetragen sein (Egress-Allowlist)');
+  assert.deepStrictEqual(p.geprueft, [{ cfg: { url: 'https://rookhub.oberschmid.home', token: 'rkh_neu' }, gespeichert: ALT }]);
   assert.deepStrictEqual(p.store.rookhubConfig, ALT);
   assert.strictEqual(p.els['conn-state'].textContent, 'popup.conn.failed');
 });
 
-test('S1-009: ohne vorherige Config wird der Eintrag nach einem Fehlschlag ganz entfernt', async () => {
+test('Popup während der Prüfung geschlossen: die bisherige Verbindung bleibt', async () => {
+  const p = ladePopup({ gespeichert: ALT, pruefung: () => new Promise(() => {}) });   // Antwort kommt nie
+  p.els['conn-url'].value = 'https://haengt.example';
+  p.els['conn-token'].value = 'rkh_neu';
+  p.speichern();
+  await new Promise((r) => setTimeout(r, 5));
+  assert.strictEqual(p.geprueft.length, 1, 'Prüfung läuft');
+  assert.deepStrictEqual(p.store.rookhubConfig, ALT);
+});
+
+test('ohne vorherige Config bleibt nach einem Fehlschlag nichts gespeichert', async () => {
   const p = ladePopup({ pruefung: async () => { throw new Error('invalid json'); } });
   p.els['conn-url'].value = 'https://falsch.example';
   p.els['conn-token'].value = 'rkh_neu';

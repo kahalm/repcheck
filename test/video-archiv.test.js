@@ -225,6 +225,7 @@ function welt(opts) {
 
   async function fetch(url, init) {
     const u = new URL(url);
+    if (o.haengt && o.haengt(u, init)) { zaehler.haengt = (zaehler.haengt || 0) + 1; return new Promise(() => {}); }   // antwortet nie
     if (u.host.endsWith('vimeo.com') || u.host.endsWith('vimeocdn.com')) {
       zaehler.vimeo.push(u.pathname);
       if (o.vimeoFail) { const r = o.vimeoFail(u, resp, zaehler); if (r) return r; }
@@ -261,6 +262,7 @@ function welt(opts) {
       const b = JSON.parse(init.body);
       server.lastMeta = b;
       for (const up of server.uploads.values()) if (up.vimeoId === b.vimeoId && up.state === 'uploading') return resp(200, upStatus(up));
+      for (const up of server.uploads.values()) if (up.vimeoId === b.vimeoId && up.state === 'done') return resp(200, { state: 'done', videoId: up.videoId, alreadyExists: true });
       const up = { id: 'u' + (server.next++), vimeoId: b.vimeoId, state: 'uploading', data: { video: new Uint8Array(0), audio: new Uint8Array(0) }, subs: {} };
       server.uploads.set(up.id, up);
       return resp(200, upStatus(up));
@@ -298,6 +300,7 @@ function welt(opts) {
     dnrSet: async (ref) => { server.referer = ref; }, dnrClear: async () => { server.referer = null; },
     sleep: async (ms) => { uhr += ms; geschlafen += ms; await new Promise((r) => setImmediate(r)); },
     now: () => uhr,
+    fetchTimeoutMs: o.fetchTimeoutMs,
   });
   const erwartet = { video: vSeg.reduce((a, b) => concat(a, b), new Uint8Array(0)), audio: aSeg.reduce((a, b) => concat(a, b), new Uint8Array(0)) };
   return { archiv, server, store, zaehler, erwartet, geschlafen: () => geschlafen, tick: (ms) => { uhr += ms; }, jetzt: () => uhr };
@@ -613,6 +616,66 @@ test('Pause (v1.88.5): anhalten ohne Verwerfen, Fortsetzen lädt weiter', async 
   await w.archiv.handle({ action: 'resume' });
   await bisFertig(w);
   assert.strictEqual(w.store.rcVideoArchiv.done.length, 1);
+});
+
+// ---- Anfragen, auf die niemand antwortet ----
+const bis = async (fn) => { for (let i = 0; i < 2000 && !fn(); i++) await new Promise((r) => setImmediate(r)); assert.ok(fn(), 'nicht eingetreten: ' + fn); };
+const HAENGER = {
+  'Vimeo-Config': (u) => /\/config$/.test(u.pathname),
+  'Vimeo-Segment': (u) => /seg\/v-2\.mp4$/.test(u.pathname),
+  'Stück an RookHub': (u, i) => i.method === 'PUT' && /\/tracks\/video$/.test(u.pathname),
+  'Untertitel an RookHub': (u) => /\/subtitles$/.test(u.pathname),
+  'Abfrage nach dem Hochladen': (u, i) => i.method === 'GET' && /\/uploads\/[^/]+$/.test(u.pathname),
+};
+
+test('hängende Anfrage: Pause hält sofort an und behält den Stand, Fortsetzen lädt das Video fertig', async () => {
+  for (const [wo, haengt] of Object.entries(HAENGER)) {
+    let an = true;
+    const w = welt({ haengt: (u, i) => an && haengt(u, i) });
+    await w.archiv.handle({ action: 'enqueue', items: [ITEM], referer: 'https://chessly.com/' });
+    await bis(() => w.zaehler.haengt > 0);
+    await w.archiv.handle({ action: 'pause' });
+    await bis(() => !w.archiv.busy);
+    const st = w.store.rcVideoArchiv;
+    assert.deepStrictEqual([st.running, st.stopReason, st.errors.length, !!st.current], [false, 'paused', 0, true], wo);
+    an = false;
+    await w.archiv.handle({ action: 'resume' });
+    await bis(() => w.store.rcVideoArchiv.done.length === 1);
+    const up = [...w.server.uploads.values()];
+    assert.strictEqual(up.length, 1, wo);
+    assert.deepStrictEqual(Buffer.from(up[0].data.video), Buffer.from(w.erwartet.video), wo);
+  }
+});
+
+test('hängende Anfrage: Abbrechen beendet den Lauf und verwirft den Upload in RookHub', async () => {
+  const w = welt({ haengt: HAENGER['Stück an RookHub'] });
+  await w.archiv.handle({ action: 'enqueue', items: [ITEM], referer: 'https://chessly.com/' });
+  await bis(() => w.zaehler.haengt > 0);
+  await w.archiv.handle({ action: 'cancelAll' });
+  await bis(() => !w.archiv.busy);
+  assert.strictEqual(w.server.uploads.size, 0);
+  const st = w.store.rcVideoArchiv;
+  assert.deepStrictEqual([st.current, st.queue.length, st.errors.length], [null, 0, 0]);
+});
+
+test('Pause und gleich danach Fortsetzen: der Lauf bleibt nicht stehen, der Upload wird nicht verworfen', async () => {
+  let an = true;
+  const w = welt({ haengt: (u, i) => an && HAENGER['Vimeo-Segment'](u, i) });
+  await w.archiv.handle({ action: 'enqueue', items: [ITEM], referer: 'https://chessly.com/' });
+  await bis(() => w.zaehler.haengt > 0);
+  an = false;
+  await Promise.all([w.archiv.handle({ action: 'pause' }), w.archiv.handle({ action: 'resume' })]);
+  await bis(() => w.store.rcVideoArchiv.done.length === 1);
+  assert.strictEqual(w.server.next, 2, 'nur EIN Upload angelegt');
+});
+
+test('niemand antwortet: nach der Zeitgrenze ein zweiter Versuch, dann gilt das Video als gescheitert; die Abfrage des Popups endet auch', async () => {
+  const w = welt({ haengt: HAENGER['Vimeo-Config'], fetchTimeoutMs: 20 });
+  await w.archiv.handle({ action: 'enqueue', items: [ITEM], referer: 'https://chessly.com/' });
+  await new Promise((r) => setTimeout(r, 200));
+  await bis(() => !w.archiv.busy);
+  assert.strictEqual(w.zaehler.haengt, 2);
+  assert.match(w.store.rcVideoArchiv.errors[0].error, /timeout/);
 });
 
 // ---- Pausier-Schutz (v1.88.6): unerwartete Anbieter-Antworten → sofort anhalten, nicht wiederholen, an RookHub melden ----

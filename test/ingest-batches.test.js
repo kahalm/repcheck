@@ -137,7 +137,7 @@ test('„Kurs holen" zählt die Kapitellisten mit und nennt verknüpfte Linien i
 const KURS = { 1: ['11', '12', '13'], 2: ['21', '22'] };
 
 // beimAnhaengen(nr, oids) läuft vor jedem ingestLiveInParts-Aufruf (nr ab 1); wirft es, scheitert dieser Anhang.
-function ladeCrawl({ target = 'repertoire', everyMs = 60000, bookEveryMs = 60000, beiKurs, beiGame, kurs = KURS, beimAnhaengen, beimChunk, cache = new Map() } = {}) {
+function ladeCrawl({ target = 'repertoire', everyMs = 60000, bookEveryMs = 60000, beiKurs, beiGame, kurs = KURS, beimAnhaengen, beimChunk, bekannt, cache = new Map() } = {}) {
   const crawlBlock = finde('  async function crawlAndImport(', '  // ─── Export');
   const log = { ablauf: [], status: [], angehaengt: [], unerwartet: [], chunks: 0, anhaengen: 0, teile: [], abrufe: [], berichte: [], geerntet: [], videoListen: [] };
   let api;
@@ -146,7 +146,7 @@ function ladeCrawl({ target = 'repertoire', everyMs = 60000, bookEveryMs = 60000
     t: (k, p) => (p ? k + ' ' + JSON.stringify(p) : k),
     pageCourseId: () => '4711',
     newSessionId: () => 'sitzung',
-    fetchImportedOids: async () => ({ oids: [] }),
+    requireImportedOids: bekannt || (async () => []),
     setStatus: (s) => log.status.push(s),
     cap: { bid: null, courseText: null, lists: {}, games: {}, oidToLid: {} },
     chessableGetChecked: async (p) => {
@@ -443,4 +443,36 @@ test('v1.92.0: Kurs holen gibt die Video-Angaben aus denselben Antworten weiter 
   assert.strictEqual(log.videoListen.length, 1);
   assert.deepStrictEqual([log.videoListen[0].bid, log.videoListen[0].kapitel, log.videoListen[0].title], ['4711', ['1', '2'], 'Kurs 4711']);
   assert.deepStrictEqual(log.abrufe.filter((a) => a !== 'getGame'), ['getCourse', 'getList', 'getList']);
+});
+
+// ─── Schon importierte Linien: ohne Antwort von RookHub kein Abruf bei Chessable ─────────────────
+
+test('„Kurs holen": weiß RookHub gerade nicht, was es schon hat, wird bei Chessable nichts geholt', async () => {
+  const { crawl, log } = ladeCrawl({ bekannt: async () => { throw new Error('RookHub nicht erreichbar'); } });
+  await crawl();
+  assert.deepStrictEqual(log.abrufe, []);
+  assert.match(log.status.at(-1), /RookHub nicht erreichbar/);
+  assert.deepStrictEqual(log.berichte.map((b) => [b.phase, b.fetched]), [['start', 0]]);
+  const teil = ladeCrawl({ bekannt: async () => [11, '12', '13', '21'] });   // Zahl oder Text
+  await teil.crawl();
+  assert.deepStrictEqual(teil.log.angehaengt, ['22']);
+});
+
+test('schon importierte Linien: Neustart von RookHub wird überbrückt, 404 (ältere Instanz) heißt keine, alles andere ist ein Fehler', async () => {
+  const R = require('../extension/lib/rookhub-client.js');
+  const pausen = R.TRANSIENT_RETRY_MS.splice(0, R.TRANSIENT_RETRY_MS.length, 0, 0);
+  try {
+    const frage = (antworten) => {
+      const chrome = { storage: { local: { get: (k, cb) => cb({ rookhubConfig: { url: 'https://rh.test', token: 'rkh_x' } }) } },
+        runtime: { id: 'x', lastError: null, sendMessage: (m, cb) => cb(antworten.length > 1 ? antworten.shift() : antworten[0]) } };
+      return new Function('Rookhub', 't', finde('  async function requireImportedOids(', '  // ---- Teil-Dateien verdrahten') + '\nreturn requireImportedOids;')(
+        R.create({ t: (k) => k, chrome, auth: 'import' }), (k) => k)('7');
+    };
+    const da = { ok: true, status: 200, body: { oids: ['1'] } };
+    const weg = { ok: false, status: 503, error: 'invalid json' };
+    assert.deepStrictEqual(await frage([weg, da]), ['1']);
+    assert.deepStrictEqual(await frage([{ ok: false, status: 404, body: null }]), []);
+    await assert.rejects(frage([weg]), (e) => e.status === 503);
+    await assert.rejects(frage([{ ok: false, status: 401, body: null }]), (e) => e.tokenInvalid === true);
+  } finally { R.TRANSIENT_RETRY_MS.splice(0, R.TRANSIENT_RETRY_MS.length, ...pausen); }
 });

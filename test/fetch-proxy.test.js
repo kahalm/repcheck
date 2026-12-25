@@ -112,3 +112,24 @@ test('Proxy: localhost darf Klartext-HTTP, wenn es die eingetragene Instanz ist'
   assert.strictEqual(r.ok, true);
   assert.strictEqual(w.fetches.length, 1);
 });
+
+// „Token von Hand": das Popup prüft eine Adresse, bevor sie gespeichert ist. Nur Seiten der Erweiterung dürfen das, nur lesend.
+test('Proxy: die Prüfung einer noch nicht gespeicherten Adresse geht nur aus einer Seite der Erweiterung und nur als GET', async () => {
+  const url = 'https://neu.example.net/api/extension/repertoires?kind=opening';
+  const popup = { id: EXT_ID, url: 'chrome-extension://' + EXT_ID + '/popup.html' };
+  const w = ladeWorker({ ...CFG });
+  assert.strictEqual((await senden(w, { type: 'rookhub-fetch', url, probe: true }, popup)).ok, true);
+  assert.strictEqual(w.fetches.length, 1);
+  for (const [msg, sender] of [
+    [{ probe: true }, EIGEN],
+    [{ probe: true }, { id: EXT_ID, url: 'https://www.chess.com/game/1', tab: { id: 3 } }],
+    [{ probe: true }, { id: EXT_ID, url: 'chrome-extension://' + EXT_ID + 'x/popup.html' }],
+    [{ probe: true, method: 'POST', body: '{}' }, popup],
+    [{}, popup],
+  ]) {
+    const r = await senden(w, { type: 'rookhub-fetch', url, ...msg }, sender);
+    assert.strictEqual(r.error, 'target origin not allowed', JSON.stringify([msg, sender]));
+  }
+  assert.strictEqual((await senden(w, { type: 'rookhub-fetch', url: 'http://neu.example.net/x', probe: true }, popup)).ok, false, 'Klartext-HTTP');
+  assert.strictEqual(w.fetches.length, 1);
+});

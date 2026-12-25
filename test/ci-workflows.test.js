@@ -118,6 +118,7 @@ test('release.yml: GitHub-Release hängt am gebauten Tag, nicht an github.ref', 
 // actions/checkout in .git/config ablegte. Actions hingen an verschiebbaren Tags, build.yml hatte
 // keinen permissions-Block.
 const WORKFLOWS = ['.github/workflows/build.yml', '.github/workflows/release.yml'];
+const ALLE_WORKFLOWS = fs.readdirSync(path.join(ROOT, '.github/workflows')).filter((f) => /\.ya?ml$/.test(f)).map((f) => '.github/workflows/' + f);
 // Ganze Kommentarzeilen weg: die Kommentare erklären die alte Aufrufform.
 const code = (yml) => yml.replace(/^\s*#.*$/gm, '');
 
@@ -144,7 +145,7 @@ test('Lieferkette: web-ext kommt aus package-lock.json, nie als npx web-ext@late
 });
 
 test('Lieferkette: jede Action auf einen Commit-SHA gepinnt', () => {
-  for (const wf of WORKFLOWS) {
+  for (const wf of ALLE_WORKFLOWS) {
     const uses = [...lies(wf).matchAll(/^\s+(?:- )?uses:\s*(\S+)(.*)$/gm)];
     assert.ok(uses.length > 0, `${wf}: keine Actions gefunden`);
     for (const [, ref, rest] of uses) {
@@ -155,7 +156,7 @@ test('Lieferkette: jede Action auf einen Commit-SHA gepinnt', () => {
 });
 
 test('Lieferkette: actions/checkout legt keinen Token in .git/config ab', () => {
-  for (const wf of WORKFLOWS) {
+  for (const wf of ALLE_WORKFLOWS) {
     const yml = lies(wf);
     const checkouts = [...yml.matchAll(/uses: actions\/checkout@/g)];
     assert.ok(checkouts.length > 0, `${wf}: checkout fehlt`);
@@ -176,7 +177,7 @@ test('Lieferkette: AMO-Keys gehen per env an web-ext, nicht als Argument', () =>
 });
 
 test('Rechte: Workflows lesen nur, Schreibrecht nur für das GitHub-Release', () => {
-  for (const wf of WORKFLOWS) {
+  for (const wf of ALLE_WORKFLOWS) {
     assert.match(lies(wf), /^permissions:\n  contents: read\s*$/m, `${wf}: oberster permissions-Block contents: read fehlt`);
   }
   const yml = lies('.github/workflows/release.yml');
@@ -230,4 +231,23 @@ test('release.yml: gescheiterte Store-Einreichung macht den Lauf rot', () => {
   for (const what of ['OAuth-Refresh', 'CWS-Upload nicht SUCCESS', 'CWS-Publish nicht OK']) {
     assert.match(cws, new RegExp('::error::(CWS: )?' + what + '[^\\n]*\\n\\s+exit 1\\n'), `${what} muss den Job rot machen`);
   }
+});
+
+test('audit.yml: bekannte Lücken im Lockfile — wöchentlich und bei jeder Änderung daran, ohne etwas zu installieren', () => {
+  const datei = '.github/workflows/audit.yml';
+  assert.ok(ALLE_WORKFLOWS.includes(datei), 'audit.yml fehlt');
+  const yml = code(lies(datei));
+  assert.match(yml, /^  schedule:\n\s+- cron: '\d+ \d+ \* \* [0-6]'\s*$/m, 'einmal in der Woche');
+  assert.match(yml, /^  workflow_dispatch:/m);
+  for (const ereignis of ['push', 'pull_request']) {
+    const rest = yml.slice(yml.search(new RegExp('^  ' + ereignis + ':', 'm')) + 1);
+    const block = rest.slice(0, rest.search(/^(?:  )?\w/m));
+    for (const p of ['package.json', 'package-lock.json']) assert.ok(block.includes("- '" + p + "'"), `${ereignis}: ${p} fehlt`);
+  }
+  const b = job(yml, 'audit');
+  assert.match(b, /^    timeout-minutes: \d+\s*$/m);
+  assert.ok(b.includes('npm audit --package-lock-only --audit-level=high'), 'npm audit am Lockfile');
+  assert.ok(!/npm (ci|install)\b/.test(b), 'keine Pakete installieren');
+  assert.ok(!/continue-on-error|\|\| true/.test(b), 'ein Fund macht den Lauf rot');
+  assert.ok(!b.includes('secrets.'), 'braucht keine Secrets');
 });

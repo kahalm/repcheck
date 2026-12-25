@@ -1,6 +1,6 @@
 # Privacy Policy — RepCheck — Opening Repertoire Deviation Checker
 
-**Stand**: 2026-12-25 · **Geprüft gegen Version der Erweiterung**: 1.95.3
+**Stand**: 2026-12-25 · **Geprüft gegen Version der Erweiterung**: 1.95.4
 
 ## Kurz gesagt
 - Die Erweiterung läuft auf chess.com, lichess.org, chessable.com, chessiverse.com, chessly.com und old.chessly.com. **Ohne RookHub-Verbindung** vergleicht sie auf chess.com/lichess rein lokal (Repertoire aus einem PGN-Ordner oder eingefügtem Text) und sendet nichts an RookHub. Ausnahmen gibt es nur nach deiner ausdrücklichen Zustimmung: trainierte Chessable-Linien (Abschnitt „Ohne Verbindung: trainierte Chessable-Linien") und — seit Version 1.80.0 — ein anonymes Gastprofil (Abschnitt „Ohne Verbindung: Gastprofil"). Mit einem Gastprofil arbeitet die Erweiterung seit Version 1.85.0 wie mit einer Verbindung: Kurs holen, Repertoire-Prüfung, Partien speichern und teilen, Trainingszeit — die Daten gehen dann an die Instanz des Gastprofils.
@@ -75,7 +75,7 @@ Jeder Kurs-Import (`POST /api/extension/course-import`, `POST /api/extension/che
 
 | Wann | Was | Endpunkt |
 |------|-----|----------|
-| Klick im Popup auf „⚡ Kurs nach RookHub holen" | Kennung (aus der Adresse) und Name des geöffneten Kurses und sein Inhalt als PGN (Züge, Varianten und — wenn die Seite den Kurs schon im Browser abgelegt hat — die Kommentare des Kursautors). RookHub legt daraus ein Eröffnungsrepertoire an bzw. ersetzt es beim erneuten Holen | `POST /api/extension/course-import` |
+| Klick im Popup auf „⚡ Kurs nach RookHub holen" | Vorher, wenn im Browser womöglich nicht der ganze Kurs vorliegt: Kennung des Kurses (aus der Adresse) — RookHub antwortet mit dem dort schon gespeicherten Stand, damit kein vollständigerer ersetzt wird. Danach: Kennung und Name des geöffneten Kurses und sein Inhalt als PGN (Züge, Varianten und — wenn die Seite den Kurs schon im Browser abgelegt hat — die Kommentare des Kursautors). RookHub legt daraus ein Eröffnungsrepertoire an bzw. ersetzt es beim erneuten Holen | `GET /api/extension/course-import`, `POST /api/extension/course-import` |
 
 **chess.com-Kurse** (`www.chess.com/courses/…`)
 

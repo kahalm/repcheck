@@ -655,6 +655,23 @@
     return res;
   }
 
+  // Gespeicherter Stand eines Kurses als PGN ('' = noch keiner). Ein langer Lauf sichert mehrmals; dazwischen kann ein anderer
+  // Tab oder Browser denselben Kurs ergänzt haben. Darum vor JEDEM Zusammenführen hier fragen: `known` = der Stand, von dem der
+  // Aufrufer ausgeht (zuletzt gelesen oder gesendet). Passt sein Hash, geht kein PGN über die Leitung (meta=true, RookHub
+  // ≥ 1.177.0; ältere ignorieren den Parameter und liefern das PGN gleich mit).
+  async function storedCoursePgn(request, source, courseId, known) {
+    const q = COURSE_PATH + '?source=' + encodeURIComponent(source) + '&courseId=' + encodeURIComponent(courseId);
+    if (known) {
+      const m = await request(q + '&meta=true', { method: 'GET' });
+      if (!m || !m.found) return known;
+      if (typeof m.pgn === 'string') return m.pgn;
+      const hash = typeof m.hash === 'string' ? await sha256Hex(known) : null;
+      if (hash && hash === m.hash) return known;
+    }
+    const r = await request(q, { method: 'GET' });
+    return r && r.found && typeof r.pgn === 'string' ? r.pgn : (known || '');
+  }
+
   // Client mit der Übersetzung des Aufrufers (jede Oberfläche hat ihre eigene Sprachwahl).
   function create(options) {
     const o = options || {};
@@ -720,6 +737,7 @@
       request, send, readConfig: () => readConfig(chromeApi()),
       // useForExtension (Einstellung rcAutoUseForExtension) reist in JEDER Anfrage mit, bei Teil-Uploads in jedem Teil.
       courseImport: async (body, ro) => courseImport(request, await withUseForExtension(chromeApi(), body), t, ro),
+      storedCoursePgn: (source, courseId, known) => storedCoursePgn(request, source, courseId, known),
     };
   }
 

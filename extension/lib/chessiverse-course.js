@@ -18,6 +18,7 @@
   'use strict';
 
   const COURSE_PATH_RE = /^\/courses\/([A-Za-z0-9][A-Za-z0-9_-]{0,99})(?:\/|$)/;
+  const MODEL_CHAPTER = 'Model Games';   // Kapitel der Musterpartien, wie der Reiter der Seite
   const START_FEN = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
 
   /** shortName des Kurses aus dem Pfad (`/courses/waywardcounter/study` → `waywardcounter`), sonst null. */
@@ -40,7 +41,10 @@
 
   /**
    * Kapitel eines Kurses aus den Einträgen der IndexedDB `chessiverse-course-content`. Liefert
-   * `{ chapters: string[], courseUuid, titles: string[] }` in Kapitel-Reihenfolge oder null, wenn nichts da ist.
+   * `{ chapters: string[], courseUuid, titles: string[], total, missing }` in Kapitel-Reihenfolge oder null, wenn nichts da
+   * ist. `titles` steht neben `chapters` (Zuordnung über die Kapitelnummer im Schlüssel); `total` = Kapitel laut Manifest
+   * dieses Stands, `missing` = wie viele davon der Browser (noch) nicht geladen hat. `missing: null` = unbekannt: der Stand hat
+   * kein Manifest, oder es gibt schon einen neueren.
    * Gehören mehrere Stände (packId) zum Kurs, zählt der des neuesten Bootstrap-Eintrags; ohne Bootstrap der Stand mit
    * den meisten Kapiteln.
    */
@@ -50,21 +54,49 @@
       && Array.isArray(e.courseKeys) && e.courseKeys.includes(shortName));
     const chapters = ofCourse.filter((e) => e.key.startsWith('chapter:') && typeof e.data === 'string' && e.data.trim());
     if (!chapters.length) return null;
-    const boot = ofCourse.filter((e) => e.key.startsWith('bootstrap:') && e.data && e.data.manifest)
-      .sort((a, b) => bootstrapRank(b) - bootstrapRank(a))[0] || null;
+    const boots = ofCourse.filter((e) => e.key.startsWith('bootstrap:') && e.data && e.data.manifest)
+      .sort((a, b) => bootstrapRank(b) - bootstrapRank(a));
     const packOf = (e) => e.packId || String(e.key).split(':')[2] || '';
-    let pack = boot ? (boot.data.manifest.packId || boot.packId) : null;
+    const bootPack = (b) => b.data.manifest.packId || b.packId || null;
+    const neuester = boots.length ? bootPack(boots[0]) : null;
+    let pack = neuester;
     if (!pack || !chapters.some((e) => packOf(e) === pack)) {
       const count = new Map();
       for (const e of chapters) count.set(packOf(e), (count.get(packOf(e)) || 0) + 1);
       pack = [...count.entries()].sort((a, b) => b[1] - a[1])[0][0];
     }
     const own = chapters.filter((e) => packOf(e) === pack).sort((a, b) => chapterIndex(a.key) - chapterIndex(b.key));
+    // Titel und Kapitelzahl aus dem Manifest des gewählten Stands; fehlt es, die Titel aus dem neuesten.
+    const eigenes = boots.find((b) => bootPack(b) === pack) || null;
+    const boot = eigenes || boots[0] || null;
     const uuid = (boot && boot.data.manifest.courseId)
       || (own[0].courseKeys || []).find((k) => /^[0-9a-f]{8}-[0-9a-f]{4}-/i.test(k)) || null;
-    const titles = boot && Array.isArray(boot.data.manifest.chapters)
-      ? boot.data.manifest.chapters.map((c) => (c && c.title) || '') : [];
-    return { chapters: own.map((e) => normalizeChapterPgn(e.data)), courseUuid: uuid, titles, packId: pack };
+    const liste = boot && Array.isArray(boot.data.manifest.chapters) ? boot.data.manifest.chapters : [];
+    const titleOf = (n) => (liste.find((c) => c && c.id != null && String(c.id) === String(n)) || liste[n] || {}).title || '';
+    // Ein geladenes, aber leeres Kapitel fehlt nicht.
+    const geladen = new Set(ofCourse.filter((e) => e.key.startsWith('chapter:') && typeof e.data === 'string' && packOf(e) === pack).map((e) => chapterIndex(e.key)));
+    const soll = eigenes && liste.length ? liste.length : null;
+    const fehlt = soll == null ? null : Math.max(0, soll - geladen.size);
+    return {
+      chapters: own.map((e) => normalizeChapterPgn(e.data)), courseUuid: uuid, titles: own.map((e) => titleOf(chapterIndex(e.key))), packId: pack,
+      total: Math.max(soll || 0, geladen.size), missing: fehlt === 0 && pack !== neuester ? null : fehlt,
+    };
+  }
+
+  /**
+   * Ginge beim Ersetzen von `stored` (PGN in RookHub) durch `next` ({ pgn, missing, comments }) etwas verloren, das nur fehlt,
+   * weil der Browser den Kurs nicht ganz geladen hat? Kapitel, außer der Kurs ist sicher ganz geladen (`missing: 0`); die Musterpartien; die
+   * Kommentare, wenn die Quelle keine liefert (`comments: false`).
+   */
+  function losesContent(stored, next) {
+    const partien = (pgn) => String(pgn || '').replace(/\r\n?/g, '\n').split(/\n\s*\n(?=\[Event\s)/).filter((g) => g.trim())
+      .map((g) => ({ kapitel: pgnHeader(g, 'Black'), zuege: g.replace(/^\s*\[[^\n]*\]\s*$/gm, '') }));
+    const vorher = partien(stored);
+    const kapitel = (liste) => new Set(liste.map((g) => g.kapitel).filter(Boolean));
+    const alt = kapitel(vorher), neu = kapitel(partien(next.pgn));
+    if (alt.has(MODEL_CHAPTER) && !neu.has(MODEL_CHAPTER)) return true;
+    if (next.missing !== 0 && [...alt].some((k) => !neu.has(k))) return true;
+    return next.comments === false && vorher.some((g) => g.kapitel !== MODEL_CHAPTER && g.zuege.includes('{'));
   }
 
   /** Kopfzeilen der Seite tragen ein Leerzeichen vorn (` [Date "…"]`) — fürs PGN gerade ziehen. */
@@ -576,7 +608,7 @@
   function modelGamesToPgn(models, opts) {
     const o = opts || {};
     const ChessCtor = typeof o.Chess === 'function' ? o.Chess : null;
-    const kapitel = o.chapterName || 'Model Games';
+    const kapitel = o.chapterName || MODEL_CHAPTER;
     const games = [];
     let skipped = 0;
     (models || []).forEach((m) => {
@@ -613,7 +645,7 @@
     return { pgn: games.length ? games.join('\n\n') + '\n' : '', games: games.length, skipped };
   }
 
-  const api = { courseFromPath, pickChapters, normalizeChapterPgn, joinChapters, pgnHeader, explorerToPgn, fullFen, playUci, START_FEN,
+  const api = { courseFromPath, pickChapters, losesContent, MODEL_CHAPTER, normalizeChapterPgn, joinChapters, pgnHeader, explorerToPgn, fullFen, playUci, START_FEN,
     parsePgnTree, chaptersToLines, MAX_FULL_BYTES, decodeSerialized, pickModelGames, modelGamesToPgn };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.RepCheckChessiverse = api;

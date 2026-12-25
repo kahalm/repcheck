@@ -103,7 +103,8 @@
         applySuggestedTarget(bid);
       }
       const prog = await fetchImportedOids(bid);
-      importedOids = new Set((prog && prog.oids) || []);
+      // Antwortet RookHub nicht, bleibt der zuletzt gelesene Stand dieses Kurses stehen — „nichts importiert" wäre falsch.
+      if (prog || bid !== progressBid) importedOids = new Set((prog && prog.oids) || []);
       progressBid = bid; progressAt = now();
       if (prog) resetPause(); else progressFailed(bid);
       annotateDom();

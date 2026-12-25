@@ -1,0 +1,46 @@
+name: Audit
+
+# Bekannte Sicherheitslücken in den Entwicklungs-Abhängigkeiten (package-lock.json). Die Erweiterung selbst liefert keine
+# npm-Pakete aus; web-ext läuft aber im Release-Lauf mit den Store-Zugangsdaten. Ein Fund ab „high" macht diesen Lauf rot
+# (GitHub schickt die Fehler-Mail), hält aber weder Build noch Release auf. Es wird nichts installiert, nur das Lockfile gelesen.
+
+on:
+  schedule:
+    - cron: '17 5 * * 1'
+  push:
+    branches: [master]
+    paths:
+      - 'package.json'
+      - 'package-lock.json'
+      - '.github/workflows/audit.yml'
+  pull_request:
+    paths:
+      - 'package.json'
+      - 'package-lock.json'
+      - '.github/workflows/audit.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Setup Node
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '20'
+
+      - name: npm audit
+        run: |
+          set -o pipefail
+          npm audit --package-lock-only --audit-level=high | tee audit.txt || STATUS=$?
+          { echo '```'; cat audit.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          exit "${STATUS:-0}"

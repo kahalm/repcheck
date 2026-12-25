@@ -40,7 +40,7 @@ function kurz(v, tiefe = 0) {
   return out;
 }
 
-function umgebung({ href, storage = {} }) {
+function umgebung({ href, storage = {}, rookhub }) {
   const url = new URL(href);
   const log = [];
   const schreib = (...e) => log.push(e.map((x) => kurz(x)));
@@ -105,7 +105,7 @@ function umgebung({ href, storage = {} }) {
       lastError: null,
       getManifest: () => manifest,
       getURL: (p) => 'chrome-extension://probe/' + p,
-      sendMessage: (msg, cb) => { schreib('runtime.sendMessage', msg && msg.type, msg && msg.url, msg && msg.method); if (cb) cb(undefined); },
+      sendMessage: (msg, cb) => { schreib('runtime.sendMessage', msg && msg.type, msg && msg.url, msg && msg.method); if (cb) cb(rookhub ? rookhub(msg) : undefined); },
       onMessage: { addListener: (fn) => { listener.onMessage.push(fn); schreib('runtime.onMessage.addListener'); } },
     },
     storage: {
@@ -229,7 +229,9 @@ function vergleiche(name, log) {
 const tick = () => new Promise((r) => setImmediate(r));
 
 test('chessable.com, isolierte Welt (chessable-activity.js): Laden, Popup-Abfrage, Mitschnitt', async () => {
+  let holt = false;   // „Kurs holen" fragt zuerst nach dem Stand in RookHub; ohne Antwort holt es nichts
   const u = ladeWelt('chessable-activity.js', {
+    rookhub: (msg) => (holt && /\/chessable\/progress\?/.test(msg.url) ? { ok: true, status: 200, body: { oids: [] } } : undefined),
     href: 'https://www.chessable.com/course/4711/',
     storage: {
       rookhubConfig: { url: 'https://rookhub.example', token: 'rkh_x' }, rcLang: 'de',
@@ -279,9 +281,11 @@ test('chessable.com, isolierte Welt (chessable-activity.js): Laden, Popup-Abfrag
   await u.feuer('document', 'click', { target: { closest: () => knopf } });
   await tick();
   u.log.push(['--- popup: crawl (Chessable antwortet 599 → unerwartet)']);
+  holt = true;
   for (const fn of u.listener.onMessage) fn({ type: 'rc-import', action: 'crawl', target: 'repertoire' }, {}, (r) => { antwort = r; });
   u.log.push(['crawl', kurz(antwort)]);
   for (let i = 0; i < 5; i++) await tick();
+  holt = false;
   for (const fn of u.listener.onMessage) fn({ type: 'rc-import', action: 'state' }, {}, (r) => { antwort = r; });
   u.log.push(['state', kurz(antwort)]);
   u.log.push(['karten', [...u.nachId.keys()].sort()]);

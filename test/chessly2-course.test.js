@@ -142,6 +142,31 @@ test('Musterpartie: EINE Partie mit Nebenlinien als Varianten im Kapitel „Mode
   assert.match(pgn, /4\. cxd5 .*\(4\. Nf3/);
 });
 
+// Kantenkarte aus Zugfolgen: jede Folge ist ein Ast ab der Grundstellung, der erste ist die Hauptlinie.
+function karte(...folgen) {
+  const moves = {};
+  folgen.forEach((folge, ix) => {
+    const b = new Chess();
+    for (const san of folge) {
+      const fen = b.fen();
+      b.move(san);
+      const kanten = (moves[fen] = moves[fen] || []);
+      if (!kanten.some((k) => k.san === san)) kanten.push({ fen, san, nextFen: b.fen(), variationIndex: ix + 1 });
+    }
+  });
+  return moves;
+}
+
+test('Musterpartie: eine Nebenlinie, die durch Zugumstellung in die Partie mündet, schneidet die Hauptpartie nicht ab', () => {
+  const pgn = (moves) => L2.studyToGames(moves, {}, { studyId: SID, studyName: 'Model Game 1', model: true, Chess }).games[0].pgn.split('\n\n')[1];
+  assert.strictEqual(pgn(karte(['Nf3', 'Nf6', 'Nc3', 'd5', 'd4', 'e6'], ['Nc3', 'Nf6', 'Nf3'])),
+    '1. Nf3 (1. Nc3 Nf6 2. Nf3) 1... Nf6 2. Nc3 d5 3. d4 e6 *');
+  assert.strictEqual(pgn(karte(['d4', 'Nf6', 'c4', 'e6', 'Nc3'], ['d4', 'e6', 'c4', 'Nf6'])),
+    '1. d4 Nf6 (1... e6 2. c4 Nf6) 2. c4 e6 3. Nc3 *');
+  // Ohne Zugumstellung unverändert.
+  assert.strictEqual(pgn(karte(['e4', 'e5', 'Nf3'], ['e4', 'c5', 'Nf3'])), '1. e4 e5 (1... c5 2. Nf3) 2. Nf3 *');
+});
+
 test('Prüfung der Antworten: Form, Anmeldung, Prüfseite, Fehlertext', () => {
   const chk = (kind, text, status) => L2.checkResponse(kind, typeof text === 'string' ? text : JSON.stringify(text), status, Cc, Crawl);
   assert.strictEqual(chk('moves', MOVES, 200), null);
@@ -160,4 +185,15 @@ test('Prüfung der Antworten: Form, Anmeldung, Prüfseite, Fehlertext', () => {
   // Endpunkt-Namen: dieselben wie bei old.chessly (RookHub: ExtensionController.ExternalUnexpectedEndpoints).
   const erlaubt = new Set(['ChesslyLicenses', 'ChesslyCourse', 'ChesslyLesson']);
   for (const v of Object.values(L2.ENDPOINTS)) assert.ok(erlaubt.has(v), v);
+});
+
+test('unvollständig gelesene Study: [RepCheckPartial] an ihren Partien, auch an Musterpartien; vollständige bleiben ohne', () => {
+  const kaputt = JSON.parse(JSON.stringify(MOVES));
+  const letzte = Object.keys(kaputt).pop();
+  for (const e of kaputt[letzte]) e.san = 'Qa9';
+  for (const model of [false, true]) {
+    const o = { studyId: SID, studyName: 'S', model, Chess };
+    assert.ok(L2.studyToGames(kaputt, COMMENTS, o).games.every((g) => /RepCheckPartial/.test(g.pgn)), 'model ' + model);
+    assert.ok(L2.studyToGames(MOVES, COMMENTS, o).games.every((g) => !/RepCheckPartial/.test(g.pgn)));
+  }
 });

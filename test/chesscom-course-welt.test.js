@@ -174,3 +174,27 @@ test('ohne Kurs-JWT der Seite: kein Abruf, Hinweis „neu laden"', async () => {
   assert.strictEqual(w.chesscom.length, 0);
   assert.match(st.status, /neu laden/);
 });
+
+test('anderer Tab: was RookHub zwischen Lesen und Senden dazubekommt, bleibt beim Senden erhalten', async () => {
+  const partie = (id, z) => '[Event "Mein Kurs"]\n[ChesscomVariationId "' + id + '"]\n\n' + z + ' *';
+  let stand = partie(ids[0], '1. d4') + '\n';
+  const w = welt({
+    rookhub: (m) => {
+      if (m.method === 'GET') return { ok: true, status: 200, body: { found: true, pgn: stand } };
+      stand = JSON.parse(m.body).pgn;
+      return null;
+    },
+    // Während dieser Tab Variante 3 holt, sichert ein anderer Variante 2 (mit anderem Inhalt) und eine vierte.
+    chesscom: (method, req) => { if (req.variationId === ids[2]) stand += '\n' + partie('d4444444-0000-4000-8000-000000000000', '1. c4') + '\n'; return null; },
+  });
+  w.send('crawl');
+  const st = await w.fertig();
+  assert.strictEqual(st.ok, true, st.status);
+  assert.deepStrictEqual([...stand.matchAll(/ChesscomVariationId "([^"]{8})/g)].map((m) => m[1]), ['a1111111', 'b2222222', 'c3333333', 'd4444444']);
+});
+
+test('unlesbarer Zug: die Meldung am Ende nennt den unvollständigen Teil', async () => {
+  const w = welt({ chesscom: (method, req) => (req.variationId === ids[1] ? { status: 200, text: trainingText(ids[1], ['e4', 'Qh9']) } : null) });
+  w.send('crawl');
+  assert.match((await w.fertig()).status, /konnte nicht jeden Zug lesen: 1 Teil des Kurses ist in RookHub unvollständig/);
+});

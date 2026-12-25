@@ -104,6 +104,33 @@ async function rookhubFetch(url, init) {
 }
 if (typeof self !== 'undefined') self.RepCheckRookhubFetch = rookhubFetch;   // video-archiv.js
 
+// Gastkonto anlegen, je Browser höchstens eines: mehrere offene Kurs-Tabs merken gleichzeitig, dass der Gast-Token nicht mehr
+// gilt, und jeder will ein neues anlegen — die Importe landeten auf verschiedenen Konten, der Browser merkt sich nur eines. Der
+// Worker ist die eine Stelle, die alle Seiten bedient: er legt nacheinander an, speichert das Konto selbst (bevor er antwortet)
+// und gibt dem nächsten Frager derselben Instanz das vorhandene.
+const GUEST_PATH_RE = /\/api\/extension\/guest$/;
+let gastReihe = Promise.resolve();
+function gastNacheinander(url, anfragen) {
+  const lauf = gastReihe.then(async () => {
+    const base = String(url).replace(GUEST_PATH_RE, '');
+    const da = await storeGet(GUEST_KEY);
+    if (da && da.token && sameInstance(da.url, base)) {
+      return { ok: true, status: 200, body: { token: da.token, tokenId: da.tokenId, username: da.username, guest: true } };
+    }
+    const antwort = await anfragen();
+    const b = antwort.ok && antwort.body;
+    if (b && typeof b.token === 'string' && /^rkh_/.test(b.token)) {
+      await storeSet({ [GUEST_KEY]: {
+        url: base, token: b.token, tokenId: Number.isInteger(b.tokenId) ? b.tokenId : null,
+        username: typeof b.username === 'string' ? b.username : null, createdAt: Date.now(),
+      } });
+    }
+    return antwort;
+  });
+  gastReihe = lauf.catch(() => {});
+  return lauf;
+}
+
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (!msg || msg.type !== 'rookhub-fetch') return false;
 
@@ -138,6 +165,10 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   // Das Gastprofil (v1.80.0, `rookhubGuest`) braucht kein weiteres Ziel: es wird immer an der konfigurierten
   // Adresse bzw. der Standard-Adresse angelegt und nur für genau diese Instanz benutzt (readImportConfig).
   // Seit v1.91.0 sind das die ZWEI Adressen der Standard-Instanz (ROOKHUB_PROD).
+  // „Token von Hand" prüft eine Adresse, BEVOR sie gespeichert wird (`probe`): das dürfen nur Seiten der Erweiterung selbst
+  // (nie ein Content-Script), nur lesend. Das Schema ist oben schon geprüft.
+  const pruefung = msg.probe === true && (!method || method === 'GET')
+    && String(sender.url || '').startsWith(chrome.runtime.getURL(''));
   chrome.storage.local.get('rookhubConfig', (res) => {
     const cfgUrl = res && res.rookhubConfig && res.rookhubConfig.url;
     const allowedOrigins = ROOKHUB_PROD.slice();
@@ -149,7 +180,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       sendResponse({ ok: false, error: 'invalid url' });
       return;
     }
-    if (!allowedOrigins.includes(targetOrigin)) {
+    if (!pruefung && !allowedOrigins.includes(targetOrigin)) {
       sendResponse({ ok: false, error: 'target origin not allowed' });
       return;
     }
@@ -182,19 +213,18 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       if (wach != null) { clearInterval(wach); wach = null; }
     };
 
-    rookhubFetch(url, init)
-      .then(async (resp) => {
-        const text = await resp.text();
-        let parsed = text;
-        if (expect === 'json') {
-          try { parsed = text.length > 0 ? JSON.parse(text) : null; }
-          catch (e) {
-            sendResponse({ ok: false, status: resp.status, error: 'invalid json' });
-            return;
-          }
-        }
-        sendResponse({ ok: resp.ok, status: resp.status, body: parsed });
-      })
+    const anfragen = async () => {
+      const resp = await rookhubFetch(url, init);
+      const text = await resp.text();
+      let parsed = text;
+      if (expect === 'json') {
+        try { parsed = text.length > 0 ? JSON.parse(text) : null; }
+        catch (e) { return { ok: false, status: resp.status, error: 'invalid json' }; }
+      }
+      return { ok: resp.ok, status: resp.status, body: parsed };
+    };
+    (init.method === 'POST' && GUEST_PATH_RE.test(url) ? gastNacheinander(url, anfragen) : anfragen())
+      .then(sendResponse)
       .catch((err) => {
         const zeit = err && err.name === 'AbortError';
         sendResponse({ ok: false, error: zeit ? 'timeout after ' + Math.round(FETCH_TIMEOUT_MS / 1000) + ' s' : String(err && err.message || err) });
@@ -482,13 +512,9 @@ async function pairStart(rawUrl) {
   if (!wunsch) return { state: 'error', error: 'invalid url' };
   const url = await pickPairUrl(wunsch);
 
-  // Ziel-Origin MUSS vor dem ersten Fetch in der Config stehen — daran hängt die
-  // Egress-Allowlist oben. Ein Token derselben Instanz bleibt bis zum Erfolg erhalten (samt
-  // Id: nach dem Erfolg widerruft pairAttemptOnce genau ihn).
-  const cfg = (await storeGet('rookhubConfig')) || {};
-  const keep = (cfg.url && cfg.token && sameInstance(cfg.url, url)) ? cfg : null;
-  await storeSet({ rookhubConfig: keep ? { url, token: keep.token, tokenId: keep.tokenId } : { url } });
-
+  // Die gespeicherte Verbindung bleibt bis zum Erfolg unverändert — auch die mit einer anderen Instanz: Abbruch, Frist oder
+  // Fehler dürfen niemanden trennen. Geschrieben wird erst in pairAttemptOnce, zusammen mit dem neuen Token. Alle Abrufe des
+  // Ablaufs gehen vom Worker selbst aus und brauchen die Allow-Liste des Proxys oben nicht.
   // Offenen RookHub-Tab wiederverwenden — wer schon angemeldet dort steht, merkt vom
   // ganzen Vorgang nichts. Sonst einen im Hintergrund öffnen.
   let tabId = null, createdTab = false;

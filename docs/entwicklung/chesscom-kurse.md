@@ -31,6 +31,14 @@ Massenholen). Mitschnitt und Endpunkte: `~/claude/chessiverse-mitschnitt/CHESSCO
   „nicht mehr zeigen"), nach einem Alarm mit Rückfrage. Inkrementell: `GET /api/extension/course-import` liefert den
   gespeicherten Stand, `[ChesscomVariationId]` je Partie ist die Identität; alle 10 Varianten und bei jedem Abbruch wird
   gesichert (`POST course-import` mit dem zusammengeführten PGN, Datei `chesscom-<kurs>.pgn`).
+- **Sichern** (`runCrawl`, auch für beide Chessly-Welten): vor jedem Sichern wird der Stand in RookHub neu gelesen
+  (`storedCoursePgn`) und dort hinein zusammengeführt. Ein vorübergehend gescheitertes Zwischensichern (`saveMayRecover`: Netz,
+  502/503/504 …) beendet den Lauf nicht, das nächste nimmt alles mit; erst `MAX_SAVE_FAILS` (3) hintereinander oder ein Fehler,
+  der bleibt (z. B. Token ungültig), brechen ab. Das letzte Sichern muss klappen.
+- **Unvollständige Linien**: bricht eine Zugfolge ab, weil ein Zug nicht spielbar ist, trägt die Partie
+  `[RepCheckPartial "<PARSER_VERSION>"]`, und der Schluss-Text nennt ihre Zahl (`import.partial`). Eine vollständige gespeicherte Fassung
+  wird nie durch eine unvollständige ersetzt. Wer das Lesen verbessert, erhöht `PARSER_VERSION`: Partien mit kleinerer Nummer
+  gelten dann als nicht vorhanden und werden erneut geholt. Gilt ebenso für Chessly.
 - **PGN**: eine Partie je Variante, White = Variante (Linienname), Black = Kapitel, Round = Position im Kurs — dieselbe
   Lesart wie Chessable-Repertoires (`RepertoireLineSource.ParseGames`: Kapitel = `[Black]`, Linie = `[White]`); bis v1.77.1
   standen beide vertauscht. Kommentare aus

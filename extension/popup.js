@@ -138,6 +138,13 @@ function fetchRookhubRepertoires(cfg) {
   return self.RepCheckRookhub.fetchRepertoires(chrome, cfg, {}, t);
 }
 
+// Prüft eine noch NICHT gespeicherte Verbindung („Token von Hand"): derselbe Abruf, als `probe` gekennzeichnet — der Worker
+// lässt ihn nur aus einer Seite der Erweiterung an eine andere als die eingetragene Adresse (background.js).
+function checkRookhubConnection(cfg) {
+  const R = self.RepCheckRookhub;
+  return R.fetchRepertoires(chrome, cfg, { send: (msg) => R.sendWithWake(chrome, Object.assign({}, msg, { probe: true }), t) }, t);
+}
+
 // Leerzustand der Prüfung (v1.85.0): null = nichts zu zeigen; { cfg } = kein markiertes Repertoire für cfg (Token oder
 // Gast) bzw. cfg null = weder Token noch Gast. popup-repertoires.js zeichnet die Box; es hängt sich in repStateHooks ein
 // (spätere Skripte dürfen hier nicht direkt gerufen werden, s. repaintHooks) und liest beim Laden den letzten Stand.

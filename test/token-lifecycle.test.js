@@ -153,13 +153,53 @@ test('Token-Deckel: „Maximum of 20 tokens" wird zum Fehlercode, den Popup und 
   }
 });
 
-test('pairStart: der Token derselben Instanz bleibt samt Id bis zum Erfolg stehen', async () => {
-  const storage = { rookhubConfig: { url: URL_RH + '/', token: 'rkh_ALTALTALT_rest', tokenId: 7 } };
+test('pairStart: die bestehende Verbindung bleibt bis zum Erfolg unverändert, bei derselben und bei einer anderen Instanz', async () => {
+  for (const url of [URL_RH + '/', 'https://andere.example.com']) {
+    const vorher = { url, token: 'rkh_ALTALTALT_rest', tokenId: 7 };
+    const storage = { rookhubConfig: { ...vorher } };
+    const w = ladeWorker(storage, () => ({ status: 500 }));
+    w.ctx.chrome.tabs.query = async () => [{ id: 5 }];
+    w.ctx.chrome.scripting.executeScript = async () => [{ result: null }];   // nicht angemeldet -> wartet
+    assert.strictEqual((await w.ctx.pairStart(URL_RH)).state, 'waitingLogin');
+    assert.deepStrictEqual(storage.rookhubConfig, vorher);
+  }
+});
+
+test('Verbinden mit einer anderen Instanz: Tab zu, Frist um, Fehler oder kein Tab lassen die bisherige Verbindung stehen', async () => {
+  const vorher = { url: 'https://andere.example.com', token: 'rkh_ALTALTALT_rest', tokenId: 7 };
+  const faelle = {
+    cancelled: (w) => { w.ctx.chrome.tabs.get = async () => { throw new Error('No tab with id'); }; },
+    timeout: (w, storage) => { storage.rookhubPairing.startedAt = Date.now() - 11 * 60 * 1000; },
+    error: () => {},   // POST /api/profile/tokens → 500
+  };
+  for (const [ende, bewirken] of Object.entries(faelle)) {
+    const storage = { rookhubConfig: { ...vorher } };
+    const w = ladeWorker(storage, () => ({ status: 500 }));
+    w.ctx.chrome.tabs.query = async () => [{ id: 5 }];
+    const anmelden = w.ctx.chrome.scripting.executeScript;
+    w.ctx.chrome.scripting.executeScript = async () => [{ result: null }];
+    await w.ctx.pairStart(URL_RH);
+    w.ctx.chrome.scripting.executeScript = anmelden;
+    bewirken(w, storage);
+    assert.strictEqual((await w.ctx.pairAttemptOnce()).state, ende);
+    assert.deepStrictEqual(storage.rookhubConfig, vorher, ende);
+  }
+  // Der Browser öffnet keinen Tab.
+  const storage = { rookhubConfig: { ...vorher } };
   const w = ladeWorker(storage, () => ({ status: 500 }));
+  w.ctx.chrome.tabs.query = async () => [];
+  w.ctx.chrome.tabs.create = async () => { throw new Error('no window'); };
+  assert.strictEqual((await w.ctx.pairStart(URL_RH)).state, 'error');
+  assert.deepStrictEqual(storage.rookhubConfig, vorher);
+});
+
+test('Verbinden mit einer anderen Instanz: nach dem Erfolg gilt die neue, der Token der alten wird nicht angefasst', async () => {
+  const storage = { rookhubConfig: { url: 'https://andere.example.com', token: 'rkh_ALTALTALT_rest', tokenId: 7 } };
+  const w = ladeWorker(storage, (url, init) => (init.method === 'POST' ? angelegt(47, 'rkh_NEUNEUNEU_rest') : { status: 500 }));
   w.ctx.chrome.tabs.query = async () => [{ id: 5 }];
-  w.ctx.chrome.scripting.executeScript = async () => [{ result: null }];   // nicht angemeldet -> wartet
-  await w.ctx.pairStart(URL_RH);
-  assert.deepStrictEqual(storage.rookhubConfig, { url: URL_RH, token: 'rkh_ALTALTALT_rest', tokenId: 7 });
+  assert.strictEqual((await w.ctx.pairStart(URL_RH)).state, 'done');
+  assert.deepStrictEqual(storage.rookhubConfig, { url: URL_RH, token: 'rkh_NEUNEUNEU_rest', tokenId: 47 });
+  assert.ok(!w.abrufe.some((a) => a.method === 'DELETE' || !a.url.startsWith(URL_RH)));
 });
 
 // ─── Popup: „Trennen" widerruft den Token in RookHub ─────────────────────────────

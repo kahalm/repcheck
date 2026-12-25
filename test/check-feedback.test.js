@@ -34,10 +34,10 @@ function aufbau({ moves = ['e4', 'c5'], cfg = { url: 'https://rookhub.example/',
     document: { getElementById: (id) => (id === 'repcheck-floating' ? knopf : null) },
     injectFloatingButton: () => {},
     isReviewPage: () => true,
-    getGameMoves: () => moves,
+    getGameMoves: () => (typeof moves === 'function' ? moves() : moves),
     lastGameMovesKey: '',
     loadRookhubConfig: async () => cfg,
-    getGamePlayers: async () => { ruf.spieler++; return spieler; },
+    getGamePlayers: async () => { ruf.spieler++; return typeof spieler === 'function' ? spieler() : spieler; },
     rookhubProxy: async (req) => { ruf.proxy.push(req); return typeof antwort === 'function' ? antwort(req) : antwort; },
     self: { RepCheckRookhub: Rookhub },
     chrome: { storage: { local: { get: (k, cb) => cb({}), set: (o, cb) => cb && cb(), remove: (k, cb) => cb && cb() } } },
@@ -220,3 +220,37 @@ for (const lokal of [null, new Set(['x'])]) {
     assert.strictEqual(ruf.karte, 0);
   });
 }
+
+// ─── Partiewechsel ohne Neuladen, während die Prüfung läuft ──────────────────
+for (const [name, antwort, lokal] of [
+  ['Ergebnis', { status: 200, ok: true, body: { deviation: 1, gaps: [], inRepertoire: [0], repertoireFileCount: 1 } }, null],
+  ['Leerzustand', { status: 200, ok: true, body: { code: 'no_repertoire', repertoireFileCount: 0 } }, null],
+  ['Fehler', { status: 502, ok: false, error: 'Bad Gateway' }, null],
+  ['Rückfall aufs lokale Set', { status: 502, ok: false, error: 'Bad Gateway' }, new Set(['x'])],
+]) {
+  test('während der Prüfung zur nächsten Partie gewechselt (' + name + '): dort erscheint nichts, der nächste Klick prüft neu', async () => {
+    let zuege = ['e4', 'c5'];
+    let wechsel = true;
+    const { api, knopf, ruf } = aufbau({ moves: () => zuege, lokal, antwort: () => { if (wechsel) zuege = ['d4', 'd5', 'c4']; return antwort; } });
+    await api.runCheck();
+    assert.deepStrictEqual([ruf.markiert.length, ruf.karte, ruf.karteWeg, knopf.textContent], [0, 0, 0, '♟']);
+    wechsel = false;
+    zuege = ['e4', 'c5'];   // zurück zur ersten Partie
+    await api.runCheck();
+    assert.strictEqual(ruf.proxy.length, 2);
+  });
+}
+
+test('gewechselt, während die Spielernamen geladen werden: die alte Partie geht nicht mit fremden Namen an RookHub', async () => {
+  let zuege = ['e4', 'c5'];
+  const { api, ruf } = aufbau({ moves: () => zuege, spieler: () => { zuege = ['d4']; return SPIELER; }, antwort: OK });
+  await api.runCheck();
+  assert.strictEqual(ruf.proxy.length, 0);
+});
+
+test('die Seite lädt nur Züge nach: das Ergebnis der geprüften Züge wird gezeigt', async () => {
+  let zuege = ['e4', 'c5'];
+  const { api, ruf } = aufbau({ moves: () => zuege, antwort: () => { zuege = ['e4', 'c5', 'Nf3']; return OK; } });
+  await api.runCheck();
+  assert.strictEqual(ruf.markiert.length, 1);
+});

@@ -14,10 +14,11 @@ Popup → **„Einstellungen"** (geht auf JEDEM Tab, auch auf chessable.com oder
 (offenen wiederverwendend, sonst unsichtbar im Hintergrund), wartet ggf. auf die Anmeldung und legt
 sich den `rkh_`-Token über `POST /api/profile/tokens` selbst an — kein Copy&Paste. Details unter
 „Ein-Klick-Verbindung". Rückfall für Selbsthoster/Sonderfälle: „Token von Hand eintragen" im selben
-Aufklapper (URL + `rkh_…` aus **Profil → Extension-Tokens**). „Speichern" schreibt URL + Token vor der Prüfung (die
-Egress-Allowlist des Workers hängt an der eingetragenen Origin) und stellt bei einem Fehlschlag den vorherigen
-`rookhubConfig` wieder her bzw. entfernt ihn (v1.74.1, S1-009; vorher zeigte das Popup danach „Verbunden"). Test:
-`test/popup-connection-save.test.js`.
+Aufklapper (URL + `rkh_…` aus **Profil → Extension-Tokens**). „Speichern" prüft zuerst und schreibt `rookhubConfig`
+erst nach einer erfolgreichen Antwort; bis dahin gilt die bisherige Verbindung weiter, auch wenn das Popup mittendrin zugeht.
+Die Prüfung (`checkRookhubConnection`) schickt `probe: true`: nur damit, nur als GET und nur von einer Seite der Erweiterung
+lässt der Worker eine noch nicht eingetragene Origin durch (https bzw. localhost bleibt Pflicht). Tests:
+`test/popup-connection-save.test.js`, `test/fetch-proxy.test.js`.
 
 **Warum das so wichtig ist**: bis v1.54.x gab es die Eingabe NUR im seiten-injizierten Panel, und
 das lebt nur auf chess.com/lichess. Wer die Extension für Chessable installiert hatte, musste erst
@@ -28,8 +29,9 @@ einer Site hängen — `test/rookhub-connect.test.js` hält das fest.
 Ablauf in `background.js` (`pairStart` → `pairAttempt`), Zustand in `chrome.storage.local`
 (`rookhubPairing`), Bedien-Oberfläche im Popup (`#rookhub-conn`):
 1. Popup schickt `{type:'rookhub-pair', url}`; die URL wird normalisiert (Schema ergänzt, Slash weg,
-   Klartext-HTTP nur für localhost) und **vor** dem ersten Fetch als `rookhubConfig.url` abgelegt —
-   daran hängt die Egress-Allowlist des Proxys.
+   Klartext-HTTP nur für localhost) und steht nur in `rookhubPairing.url`. `rookhubConfig` bleibt bis zum Erfolg, wie es ist:
+   ein abgebrochenes Verbinden mit einer anderen Adresse trennt nichts. Der Ablauf braucht den Proxy nicht (eigene
+   Aufrufe des Workers). Läuft er noch, zeigt das Adressfeld beim Öffnen des Popups diese Adresse.
 2. Offener RookHub-Tab wird wiederverwendet, sonst einer mit `active:false` geöffnet.
 3. Pro Anlauf: Tab-URL gegen die Ziel-Origin prüfen → `chrome.scripting.executeScript` liest
    `localStorage['rookhub_user'].token` (das Anmelde-JWT der RookHub-SPA) → `POST /api/profile/tokens`
@@ -69,7 +71,7 @@ Servermeldung roh.
   Token übrig, nie ein widerrufener in der Config. Ohne gespeicherte Id (verbunden vor v1.68.11) sucht
   `revokeOldToken` ihn über das Präfix (`rkh_` + 8 Zeichen) in `GET /api/profile/tokens` — nur bei genau einem
   Treffer mit Namen „RepCheck (…)", damit kein von Hand eingetragener Token fällt. Best effort: scheitert der
-  Widerruf, ist das Verbinden trotzdem erfolgreich. `pairStart` behält Token UND Id derselben Instanz bis zum Erfolg.
+  Widerruf, ist das Verbinden trotzdem erfolgreich. `pairStart` fasst die gespeicherte Verbindung nicht an.
 - **Deckel**: 400 „Maximum of N tokens" → Fehlercode `tooManyTokens` → `popup.conn.errTooMany` (Popup und
   Willkommensseite), mit Verweis auf „Tokens in RookHub verwalten".
 - **„Trennen"** (`revokeOwnToken` in popup-connection.js, über `lib/rookhub-client.js`): `DELETE /api/extension/token/self`

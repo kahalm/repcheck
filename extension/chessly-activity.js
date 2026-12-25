@@ -153,10 +153,7 @@
   }
 
   // ---- RookHub ----
-  async function gespeichertesPgn(cid) {
-    const r = await Rookhub.request('/api/extension/course-import?source=chessly&courseId=' + encodeURIComponent(cid), { method: 'GET' });
-    return r && r.found && typeof r.pgn === 'string' ? r.pgn : '';
-  }
+  function gespeichertesPgn(cid, bekannt) { return Rookhub.storedCoursePgn('chessly', cid, bekannt); }
 
   function kursName(cid, course) { return (course && course.name) || cid; }
 
@@ -167,13 +164,13 @@
     });
   }
 
+  // Liefert { result, pgn }: die Antwort von RookHub und den gesendeten Stand.
   async function nachRookhub(cid, course, basePgn, fresh) {
     const order = course.lessons.filter((l) => l.fetchable).map((l) => l.id);
     const merged = Ly.mergeCoursePgn(basePgn, fresh.map((f) => ({ lessonId: f.lessonId, games: f.games })), order);
     const body = { source: 'chessly', courseId: cid, courseName: kursName(cid, course), kind: course.kind, pgn: merged.pgn };
-    return (Rookhub.courseImport
-      ? Rookhub.courseImport(body, { onProgress: ({ part, parts }) => { S.status = t('import.sendingPart', { part, parts }); } })
-      : Rookhub.request('/api/extension/course-import', { method: 'POST', body: body }));
+    const result = await Rookhub.courseImport(body, { onProgress: ({ part, parts }) => { S.status = t('import.sendingPart', { part, parts }); } });
+    return { result, pgn: merged.pgn };
   }
 
   // ---- Unerwartete Antwort: Hinweis, Karte, Meldung ----
@@ -241,6 +238,8 @@
     } catch (e) { /* Meldung best effort */ }
   }
 
+  function unvollstaendigText(count) { return count ? ' ' + t('import.partial', { count }) : ''; }
+
   function fertigText(r, name, lessons) {
     const p = { name: (r && r.name) || name, count: lessons };
     if (r && r.created) return t('clImport.doneCreated', p);
@@ -260,7 +259,7 @@
       if (lz.error) throw Object.assign(new Error(lz.error), { shown: true });
       if (lz.unexpected) { await chesslyMelden(cid, name, lz.unexpected, 0); return; }
       if (!lz.licenses.has(cid)) throw Object.assign(new Error(t('clImport.err.noLicense')), { shown: true });
-      const basePgn = await gespeichertesPgn(cid);
+      let basePgn = await gespeichertesPgn(cid);
       const geladen = await ladeKurs(cid);
       if (geladen.error) throw Object.assign(new Error(geladen.error), { shown: true });
       if (geladen.unexpected) { await chesslyMelden(cid, name, geladen.unexpected, 0); return; }
@@ -293,16 +292,18 @@
         onThrottle: ({ status, ms, attempt, max }) => { S.status = t('clImport.throttled', { status, seconds: Math.round(ms / 1000), attempt, max }); },
         save: async (games) => {
           S.status = t('ccImport.saving');
-          gesichert = await nachRookhub(cid, course, basePgn, games);
+          basePgn = await gespeichertesPgn(cid, basePgn);   // was inzwischen ein anderer Tab gespeichert hat, bleibt erhalten
+          const g = await nachRookhub(cid, course, basePgn, games);
+          gesichert = g.result; basePgn = g.pgn;
           savedCount = games.length;
         },
       });
       if (res.unexpected) { await chesslyMelden(cid, name, res.unexpected, savedCount); return; }
       if (res.error) throw res.error;
       if (res.auth) { S.ok = false; S.status = t('clImport.err.login') + (savedCount ? ' ' + t('clImport.alert.saved', { count: savedCount }) : ''); return; }
-      if (res.stopped) { S.ok = true; S.status = t('clImport.stopped', { count: savedCount }); return; }
+      if (res.stopped) { S.ok = true; S.status = t('clImport.stopped', { count: savedCount }) + unvollstaendigText(res.partial); return; }
       S.ok = true;
-      S.status = fertigText(gesichert, name, savedCount);
+      S.status = fertigText(gesichert, name, savedCount) + unvollstaendigText(res.partial);
       if (savedCount) try { chrome.storage.local.set({ rcCourseFetched: true }); } catch (e) { /* nur Einführung */ }
     } catch (e) {
       S.ok = false;
@@ -315,7 +316,7 @@
   // ---- Mitschnitt importieren (kein Abruf bei Chessly) ----
   async function chesslyMitschnitt() {
     const cid = currentCourseId();
-    if (!cid || S.busy || !Ly) return;
+    if (!cid || S.busy || !Ly || !Cc) return;
     const course = S.courses.get(cid);
     if (!course) { S.ok = false; S.status = t('clImport.err.course'); return; }
     S.busy = true; S.ok = null; S.progress = ''; S.status = t('ccImport.saving');
@@ -332,9 +333,9 @@
       }
       if (!fresh.length) throw Object.assign(new Error(t('clImport.err.noCaptured')), { shown: true });
       const basePgn = await gespeichertesPgn(cid);
-      const r = await nachRookhub(cid, course, basePgn, fresh);
+      const r = (await nachRookhub(cid, course, basePgn, fresh)).result;
       S.ok = true;
-      S.status = fertigText(r, name, fresh.length);
+      S.status = fertigText(r, name, fresh.length) + unvollstaendigText(fresh.filter(Cc.isPartial).length);
       try { chrome.storage.local.set({ rcCourseFetched: true }); } catch (e) { /* nur Einführung */ }
     } catch (e) {
       S.ok = false;

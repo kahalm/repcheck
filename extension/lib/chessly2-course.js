@@ -24,6 +24,7 @@
   'use strict';
 
   const Ly = root.RepCheckChessly || (typeof require === 'function' ? require('./chessly-course.js') : null);
+  const Cc = root.RepCheckChesscomCourse || (typeof require === 'function' ? require('./chesscom-course.js') : null);
 
   const API_ORIGIN = 'https://cag.chessly.com';
   const API_BASE = API_ORIGIN + '/beta';
@@ -350,41 +351,25 @@
 
     if (o.model) {
       const start = g.starts[0];
-      const weg = new Set([fen4(start)]);
-      const wk = g.kommentar(start);
-      const tokens = wk ? ['{ ' + wk + ' }'] : [];
-      const linie = (fen, zeigen, out) => {
-        let akt = fen, z = zeigen;
-        for (;;) {
-          const ks = g.kanten(akt).filter((k) => {
-            if (weg.has(fen4(k.nextFen))) return false;
-            if (!g.spielbar(akt, k.san)) { res.skipped++; return false; }
-            return true;
-          });
-          if (!ks.length) return;
-          const [haupt, ...neben] = ks;
-          out.push(zugText(akt, haupt.san, z)); res.moves++; z = false;
-          const hk = g.kommentar(haupt.nextFen);
-          if (hk) { out.push('{ ' + hk + ' }'); z = true; }
-          for (const v of neben) {
-            const vt = [zugText(akt, v.san, true)]; res.moves++;
-            const vk = g.kommentar(v.nextFen);
-            if (vk) vt.push('{ ' + vk + ' }');
-            weg.add(fen4(v.nextFen));
-            linie(v.nextFen, !!vk, vt);
-            out.push('(' + vt.join(' ') + ')');
-            z = true;
-          }
-          weg.add(fen4(haupt.nextFen));
-          akt = haupt.nextFen;
+      const kinder = (k, auf) => {
+        const out = [];
+        let verworfen = 0;
+        for (const e of g.kanten(k.fen)) {
+          const id = fen4(e.nextFen);
+          if (auf.has(id)) continue;
+          if (g.spielbar(k.fen, e.san)) out.push({ id, san: e.san, fen: e.nextFen }); else verworfen++;
         }
+        return { out, verworfen };
       };
-      linie(start, true, tokens);
+      const p = Ly.gameWithVariations({ id: fen4(start), fen: start }, kinder, (k) => g.kommentar(k.fen));
+      const wk = g.kommentar(start);
+      const tokens = (wk ? ['{ ' + wk + ' }'] : []).concat(p.tokens);
+      res.moves += p.moves; res.skipped += p.skipped;
       const kopf = grundKopf().concat([
         ['Round', o.pos != null ? String(o.pos) : ''],
         ['White', name], ['Black', MODEL_CHAPTER], ['Result', '*'],
         [ID_TAG, studyId], ['ChesslyLessonType', 'ModelGame'],
-      ], setupOf(start));
+      ], Cc.partialHeader(res), setupOf(start));
       res.games.push({ lessonId: studyId, line: 1, model: true, pgn: kopfzeilen(kopf) + '\n\n' + (tokens.length ? tokens.join(' ') + ' ' : '') + '*' });
       return res;
     }
@@ -467,7 +452,7 @@
         ['Black', nameOf(o.chapterName)], ['Result', '*'],
         [ID_TAG, studyId], [LINE_TAG, String(i + 1)], ['ChesslyLessonType', 'Study'],
         [VAR_TAG, w.vid || ''],
-      ], setupOf(w.start));
+      ], Cc.partialHeader(res), setupOf(w.start));
       res.games.push({ lessonId: studyId, line: i + 1, model: false, pgn: kopfzeilen(kopf) + '\n\n' + (tokens.length ? tokens.join(' ') + ' ' : '') + '*' });
     });
     return res;

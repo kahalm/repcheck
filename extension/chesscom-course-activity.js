@@ -132,10 +132,7 @@
   }
 
   // ---- RookHub ----
-  async function storedPgn(slug) {
-    const r = await Rookhub.request('/api/extension/course-import?source=chesscom&courseId=' + encodeURIComponent(slug), { method: 'GET' });
-    return r && r.found && typeof r.pgn === 'string' ? r.pgn : '';
-  }
+  function storedPgn(slug, known) { return Rookhub.storedCoursePgn('chesscom', slug, known); }
 
   function courseName(slug, session) {
     return (session && session.course && session.course.name) || slug;
@@ -150,12 +147,12 @@
     });
   }
 
+  // Liefert { result, pgn }: die Antwort von RookHub und den gesendeten Stand.
   async function sendToRookhub(slug, name, basePgn, games, order) {
     const merged = Lib.mergeCoursePgn(basePgn, games.map((g) => ({ variationId: g.variationId, pgn: g.pgn })), order);
     const body = { source: 'chesscom', courseId: slug, courseName: name, pgn: merged.pgn };
-    return (Rookhub.courseImport
-      ? Rookhub.courseImport(body, { onProgress: ({ part, parts }) => { S.status = t('import.sendingPart', { part, parts }); } })
-      : Rookhub.request('/api/extension/course-import', { method: 'POST', body: body }));
+    const result = await Rookhub.courseImport(body, { onProgress: ({ part, parts }) => { S.status = t('import.sendingPart', { part, parts }); } });
+    return { result, pgn: merged.pgn };
   }
 
   // ---- Unerwartete Antwort: Hinweis, Karte, Meldung ----
@@ -223,6 +220,8 @@
     } catch (e) { /* Meldung best effort */ }
   }
 
+  function partialText(count) { return count ? ' ' + t('import.partial', { count }) : ''; }
+
   function doneText(r, name, count) {
     const p = { name: (r && r.name) || name, count };
     if (r && r.created) return t('ccImport.doneCreated', p);
@@ -240,7 +239,7 @@
     try {
       if (!Rookhub) throw new Error(t('err.libMissing'));
       if (!readToken()) throw Object.assign(new Error(t('ccImport.err.login')), { shown: true });
-      const basePgn = await storedPgn(slug);
+      let basePgn = await storedPgn(slug);
       const geladen = await loadSession(slug);
       if (geladen.error) throw Object.assign(new Error(geladen.error), { shown: true });
       if (geladen.unexpected) { await warnAndReport(slug, name, geladen.unexpected, 0); return; }
@@ -274,15 +273,17 @@
         onThrottle: ({ status, ms, attempt, max }) => { S.status = t('ccImport.throttled', { status, seconds: Math.round(ms / 1000), attempt, max }); },
         save: async (games) => {
           S.status = t('ccImport.saving');
-          gesichert = await sendToRookhub(slug, name, basePgn, games, order);
+          basePgn = await storedPgn(slug, basePgn);   // was inzwischen ein anderer Tab gespeichert hat, bleibt erhalten
+          const g = await sendToRookhub(slug, name, basePgn, games, order);
+          gesichert = g.result; basePgn = g.pgn;
           savedCount = games.length;
         },
       });
       if (res.unexpected) { await warnAndReport(slug, name, res.unexpected, savedCount); return; }
       if (res.error) throw res.error;
-      const extra = locked ? ' ' + t('ccImport.locked', { count: locked }) : '';
+      const extra = (locked ? ' ' + t('ccImport.locked', { count: locked }) : '') + partialText(res.partial);
       if (res.auth) { S.ok = false; S.status = t('ccImport.err.login') + (savedCount ? ' ' + t('ccImport.alert.saved', { count: savedCount }) : ''); return; }
-      if (res.stopped) { S.ok = true; S.status = t('ccImport.stopped', { count: savedCount }); return; }
+      if (res.stopped) { S.ok = true; S.status = t('ccImport.stopped', { count: savedCount }) + partialText(res.partial); return; }
       S.ok = true;
       S.status = doneText(gesichert, name, savedCount) + extra;
       if (savedCount) try { chrome.storage.local.set({ rcCourseFetched: true }); } catch (e) { /* nur Einführung */ }
@@ -318,9 +319,9 @@
       if (!games.length) throw Object.assign(new Error(t('ccImport.err.noCaptured')), { shown: true });
       const basePgn = await storedPgn(slug);
       const order = session.variations.map((v) => v.id);
-      const r = await sendToRookhub(slug, name, basePgn, games, order);
+      const r = (await sendToRookhub(slug, name, basePgn, games, order)).result;
       S.ok = true;
-      S.status = doneText(r, name, games.length);
+      S.status = doneText(r, name, games.length) + partialText(games.filter(Lib.isPartial).length);
       try { chrome.storage.local.set({ rcCourseFetched: true }); } catch (e) { /* nur Einführung */ }
     } catch (e) {
       S.ok = false;

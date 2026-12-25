@@ -15,7 +15,9 @@ Endpunkte: `~/claude/chessiverse-mitschnitt/NOTIZEN.md` (nicht im Repo).
   `#chessiverse-import`) pollt `{type:'rc-chessiverse', action:'state'|'fetch'}` und lädt die Welt in alte Tabs über
   `manifestScripts('chessiverse-activity.js')` nach.
 - **Kurs-Id** = shortName aus der Adresse (`/courses/waywardcounter/study`). Name und UUID aus der eigenen Kursliste
-  (`GET /users/<uid>/courses/explorer-courses`, einmal je Seite und Kurs).
+  (`GET /users/<uid>/courses/explorer-courses`), aber erst beim Klick auf „Kurs holen" (`ensureName` nur aus `fetchCourse`).
+  Vorher liest RepCheck weder die Anmeldung der Seite noch die Kursliste, wie es PRIVACY.md sagt; das Popup zeigt bis dahin
+  die Kennung aus der Adresse.
 - **Quelle 1 — Klartext-PGN aus der IndexedDB `chessiverse-course-content`** (Store `content`): die Seite entschlüsselt
   den Kurs selbst und legt je Kapitel `chapter:<uid>:<packId>:<n>` das ganze PGN mit Kommentaren ab; `courseKeys` =
   [UUID, shortName], der neueste `bootstrap:reader:…` nennt die gültige `packId`. Gibt es erst, wenn der Kurs einmal im
@@ -31,6 +33,13 @@ Endpunkte: `~/claude/chessiverse-mitschnitt/NOTIZEN.md` (nicht im Repo).
   ≥ 1.168.0, `ExternalCourseImportService`): erstes Holen legt ein Eröffnungsrepertoire an (`UseForExtension` aus wie bei
   Chessable-Importen), weitere ersetzen die Datei `chessiverse-<kurs>.pgn`, gleicher Inhalt = `unchanged`. Kein Ziel
   „Kurs/Buch" — chessiverse-Kurse sind Repertoires. Erfolg setzt `rcCourseFetched` (Einführung).
+- **Nie weniger, als schon da ist**: der Import ersetzt den Kurs ganz. Fehlen im Browser Kapitel (`pickChapters` →
+  `missing`/`total` aus dem Manifest des gelesenen Stands; `missing: null` = unbekannt, weil das Manifest fehlt oder ein neuerer
+  Stand angekündigt ist, und zählt beim Vergleich wie „es fehlt etwas"), kommt der Kurs über den Explorer (nur Züge) oder ohne Musterpartien, liest RepCheck zuerst
+  den Stand in RookHub; gingen Kapitel, Kommentare oder Musterpartien verloren (`losesContent`), bricht es mit
+  `cvImport.err.fuller` ab und schickt nichts. Beim ersten Holen geht der unvollständige Stand mit Hinweis durch
+  (`cvImport.incomplete`; unspielbare Züge: `cvImport.skipped`). Ausweg, wenn der Kurs wirklich kleiner wurde: das Repertoire in
+  RookHub löschen und neu holen. Test: `test/chessiverse-welt.test.js`.
 - **Eine Partie je Linie** (v1.78.0, Vorgabe des Users): chessiverse liefert je Kapitel EINE Partie mit allen Varianten
   (Wayward: 197 Linien, 1611 Knoten). RookHub zählt Partien als Linien — der erste Import lag dort als EINE Linie
   (Prod-Repertoire 355, 19.12.2026). `chaptersToLines` zerlegt den Baum in seine Wege Wurzel → Blatt, in Chessable-Form:

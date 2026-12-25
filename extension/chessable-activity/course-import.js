@@ -15,7 +15,7 @@
   if (window.__repcheckChessableActivity) return;
 
   // Aus chessable-activity.js und den anderen Teilen (init).
-  let S, t, readConfig, cap, pageCourseId, bestCourseName, setStatus, fetchImportedOids, ensureProgress;
+  let S, t, readConfig, cap, pageCourseId, bestCourseName, setStatus, requireImportedOids, ensureProgress;
   let listCacheGet, listCachePut, chessableGetChecked, harvestFromList, harvestFromGame, sleep, crawlPauseMs;
   let ingestChunk, ingestLiveInParts, markCourseFetched, showNotOwned, handleUnexpected, reportCrawlError;
 
@@ -116,10 +116,9 @@
       if (!bid) throw new Error(t('err.noCourse'));
       if (!Crawl) throw new Error(t('err.libMissing'));
 
-      // Schon importierte oids (nur fürs inkrementelle Repertoire-Anhängen). Fehlt der Endpoint (alte
-      // RookHub-Version) → leere Menge → es wird alles geholt (via Append, weiterhin dedupt).
-      const prog = await fetchImportedOids(bid);
-      const already = new Set((prog && prog.oids) || []);
+      // Schon importierte oids. Kommt RookHub gerade nicht dran, endet der Lauf hier, bevor irgendetwas bei Chessable
+      // geholt wird: „nichts bekannt" hieße, den ganzen Kurs noch einmal abzurufen (Sperrrisiko).
+      const already = new Set((await requireImportedOids(bid)).map(String));
       // Teil-Import: es wird etwas ausgelassen, der Stapel ist also nicht der ganze Kurs. Daran liest
       // der Server ab, dass eine Kollision der Positionsnummer nichts über die Identität aussagt.
       const partial = skipKnown && already.size > 0;
@@ -433,7 +432,7 @@
   // ─── Export ──────────────────────────────────────────────────────────
   (self.RepCheckActivity = self.RepCheckActivity || {}).crawl = {
     init(deps) {
-      ({ S, t, readConfig, cap, pageCourseId, bestCourseName, setStatus, fetchImportedOids, ensureProgress } = deps);
+      ({ S, t, readConfig, cap, pageCourseId, bestCourseName, setStatus, requireImportedOids, ensureProgress } = deps);
       ({ listCacheGet, listCachePut, chessableGetChecked, harvestFromList, harvestFromGame, sleep, crawlPauseMs } = deps);
       ({ ingestChunk, ingestLiveInParts, markCourseFetched, showNotOwned, handleUnexpected, reportCrawlError } = deps);
       Object.defineProperties(S, {

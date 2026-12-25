@@ -67,14 +67,6 @@ function writeRookhubConfig(cfg) {
   });
 }
 
-// Den vor „Speichern" gelesenen Stand zurückschreiben (S1-009); war keiner da, den Eintrag ganz entfernen.
-function restoreRookhubConfig(prev) {
-  if (prev) return writeRookhubConfig(prev);
-  return new Promise((resolve) => {
-    try { chrome.storage.local.remove('rookhubConfig', resolve); } catch (e) { resolve(); }
-  });
-}
-
 function updateTokensLink() {
   const url = normalizeRookhubUrl(CONN_URL.value) || ROOKHUB_DEFAULT_URL;
   CONN_TOKENS_LINK.href = url + '/profile';
@@ -101,14 +93,11 @@ document.getElementById('conn-save').addEventListener('click', async () => {
   if (!url) { setConnState('popup.conn.needUrl'); return; }
   if (!token) { setConnState('popup.conn.needToken'); return; }
   setConnState('popup.conn.checking');
-  // Erst speichern, dann prüfen: der Background-Worker lässt den Fetch nur zur
-  // konfigurierten Origin durch (Egress-Allowlist in background.js). Scheitert die Prüfung, kommt der alte Stand
-  // zurück (S1-009) — sonst zeigte das Popup beim nächsten Öffnen „Verbunden", alle Seiten schickten an die
-  // falsche Adresse bzw. mit dem falschen Token, und der bisher gültige Token wäre aus der Config verschwunden.
-  const previous = await readRawRookhubConfig();
-  await writeRookhubConfig({ url, token });
+  // Erst prüfen, dann speichern: ein Klick neben das Popup beendet es mitten in der Prüfung. Bis zum Erfolg bleibt die
+  // bisherige Verbindung darum unangetastet; die Prüfung geht als `probe` an der Allow-Liste des Workers vorbei.
   try {
-    await fetchRookhubRepertoires({ url, token });
+    await checkRookhubConnection({ url, token });
+    await writeRookhubConfig({ url, token });
     CONN_TOKEN.value = '';
     setConnState('popup.conn.connected');
     refreshStatus();
@@ -117,7 +106,6 @@ document.getElementById('conn-save').addEventListener('click', async () => {
     // Anonyme Installations-Kennung dem Konto zuordnen (v1.86.0, best effort, einmal je Token+Version).
     if (self.RepCheckRookhub && self.RepCheckRookhub.reportInstallOnce) self.RepCheckRookhub.reportInstallOnce(chrome, { url, token }, t);
   } catch (e) {
-    await restoreRookhubConfig(previous);
     const msg = (e && e.message) ? e.message : String(e);
     // Häufigster Fall bei vertippter Adresse: es antwortet zwar etwas, aber kein RookHub
     // (der Proxy meldet dann „invalid json", weil eine HTML-Fehlerseite zurückkommt).
@@ -278,12 +266,16 @@ async function renewToken() {
   if (st && (st.state === 'waiting' || st.state === 'waitingLogin' || st.state === 'creating')) {
     showSettings(true);
     if (CONN_DETAILS) CONN_DETAILS.open = true;
+    // Gespeichert wird die Adresse erst mit dem Erfolg — das Feld zeigt solange die, mit der gerade verbunden wird.
+    if (st.url) { CONN_URL.value = st.url; updateTokensLink(); }
     setPairBusy(true);
     renderPairState(st);
     startPairPoll();
   } else if (st && ['cancelled', 'timeout', 'error'].includes(st.state) && Date.now() - (st.updatedAt || 0) < 10 * 60 * 1000) {
     // Für die Anmeldung kommt der RookHub-Tab nach vorn, das Popup ist dann zu: beim nächsten Öffnen sagen, warum das
     // Erneuern nicht geklappt hat (nur sichtbar, solange der Token ungültig ist). Die Einstellungen zeigen den Zustand.
+    // Ohne Verbindung steht die versuchte Adresse wieder im Feld, damit der nächste Versuch sie nicht verliert.
+    if (st.url && !(cfg && cfg.token)) { CONN_URL.value = st.url; updateTokensLink(); }
     renderPairState(st);
     refreshConnState();
   }

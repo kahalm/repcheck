@@ -26,7 +26,8 @@ hat seit v1.81.0 eine eigene Welt — Abschnitt „chessly.com (Chessly 2.0)" un
   (Pause aus `crawlDelay`, 429/5xx-Backoff, Abbruch bei unerwarteter Antwort). Unerwartet → `rcChesslyCrawlAlert`, Karte,
   `POST /api/extension/course-import/unexpected-response` mit `source: 'chessly'`, Endpunkt `ChesslyLicenses`/`ChesslyCourse`/
   `ChesslyLesson` (Spiegel: `ExtensionController.ExternalUnexpectedEndpoints` und `ENDPOINTS` in der Lib). Bannrisiko-Box mit
-  Kursnamen jedes Mal. Alle 10 Lektionen und bei jedem Abbruch wird gesichert.
+  Kursnamen jedes Mal. Alle 10 Lektionen und bei jedem Abbruch wird gesichert — Sichern und unvollständige Linien
+  (`[RepCheckPartial]`) wie in `chesscom-kurse.md` beschrieben.
 - **PGN** (Wunsch 19.12.: wie Chessable-Repertoires EINE Partie je Linie): je Blatt des MovesGraph eine Partie, Weg ab der Wurzel
   mit den Kommentaren aller Züge darauf. `[Black]` = Modulname (RookHub liest das Kapitel aus `[Black]`), `[White]` = Lektion
   (· Line n), `[Round]` = Lektion.Linie, `[ChesslyLessonId]`, `[ChesslyLine]`, `[ChesslyLessonType]` (Study/Drill/ModelGame),
@@ -40,7 +41,8 @@ hat seit v1.81.0 eine eigene Welt — Abschnitt „chessly.com (Chessly 2.0)" un
   ist je Linie fest — Vorhandenes behält sie, eine neu geholte Lektion bekommt ihre alten wieder, Neues eine freie; die Stelle
   im Kurs (Lektion.Linie) steht in `[ChesslyOrder]`; was die Kursstruktur (noch) nicht kennt (Teil-Mitschnitt), folgt dahinter. RookHub erkennt eine Linie an `[ChesslyLessonId]` + `[ChesslyLine]` (bzw.
   `[ChesslyVariationId]`) und ihrem Inhalt und sortiert nach `[ChesslyOrder]`; ohne die Kopfzeile gilt `[Round]`. **Musterpartien** (Modul/Lektion „Model Game(s)"): EINE
-  Partie je Lektion mit Nebenlinien als PGN-Varianten, `[Black "Model Games"]` — RookHub nimmt solche Kapitel aus Trainingslinien
+  Partie je Lektion mit Nebenlinien als PGN-Varianten (`gameWithVariations`: die Hauptlinie wird zuerst festgelegt; eine
+  Nebenlinie, die in sie übergeht, zeigt den Zug dorthin noch und endet dann), `[Black "Model Games"]` — RookHub nimmt solche Kapitel aus Trainingslinien
   und Abweichungen heraus (`TrainingLinesService.IsGamesOrExercisesChapter`).
 - **RookHub**: `course-import` mit `source: 'chessly'`, `courseId` = Kurs-UUID, `kind` aus GameStage/Kursname
   (opening/middlegame/endgame, nur beim Anlegen) — RookHub ≥ 1.170.0. Datei `chessly-<kurs>.pgn`.

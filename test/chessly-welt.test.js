@@ -207,3 +207,20 @@ test('Capture-Skript (MAIN): nur GET-Antworten der drei Adressen, nur Antworttex
   const cap = manifest.content_scripts.find((cs) => cs.js.includes('chessly-capture.js'));
   assert.deepStrictEqual([cap.world, cap.run_at, cap.matches], ['MAIN', 'document_start', ['https://old.chessly.com/*']]);
 });
+
+test('anderer Tab: was RookHub zwischen Lesen und Senden dazubekommt, bleibt beim Senden erhalten', async () => {
+  const fremd = '40000000-0000-4000-8000-000000000004';
+  let stand = '';
+  const w = welt({
+    rookhub: (m) => {
+      if (m.method === 'GET') return { ok: true, status: 200, body: stand ? { found: true, pgn: stand } : { found: false } };
+      if (/course-import$/.test(m.url)) stand = JSON.parse(m.body).pgn;
+      return null;
+    },
+    chessly: (url) => { if (url === lessonUrl(L[2])) stand = '[Event "E6/B6 Defense"]\n[ChesslyLessonId "' + fremd + '"]\n[ChesslyLine "1"]\n\n1. b3 *\n'; return null; },
+  });
+  w.send('crawl');
+  const st = await w.fertig();
+  assert.strictEqual(st.ok, true, st.status);
+  for (const id of [fremd, L[1], L[2]]) assert.ok(stand.includes(id), id);
+});

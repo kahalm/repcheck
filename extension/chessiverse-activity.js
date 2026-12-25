@@ -106,13 +106,19 @@
 
   function currentCourse() { return Lib ? Lib.courseFromPath(location.pathname) : null; }
 
-  async function ensureName(shortName) {
-    if (S.nameFor === shortName) return;
-    S.nameFor = shortName; S.courseName = null; S.courseUuid = null;
-    const auth = await readAuth();
-    const meta = auth ? await courseMeta(auth, shortName) : null;
-    if (S.nameFor !== shortName) return;
+  // Titel + UUID des Kurses, höchstens ein Abruf je Klick. Nur aus fetchCourse(): vor dem Klick auf „Kurs holen" liest RepCheck
+  // weder die Anmeldung der Seite noch die Kursliste (PRIVACY.md) — bis dahin zeigt das Popup die Kennung aus der Adresse.
+  async function ensureName(shortName, auth) {
+    if (S.nameFor !== shortName) { S.nameFor = shortName; S.courseName = null; S.courseUuid = null; }
+    if (!auth || (S.courseName && S.courseUuid)) return;
+    const meta = await courseMeta(auth, shortName);
     if (meta) { S.courseName = meta.title; S.courseUuid = meta.uuid; }
+  }
+
+  // Stand des Kurses in RookHub ('' = noch keiner; eine ältere Instanz ohne die Abfrage zählt ebenso).
+  async function gespeichert(shortName) {
+    try { return await Rookhub.storedCoursePgn('chessiverse', shortName); }
+    catch (e) { if (e && e.status === 404) return ''; throw e; }
   }
 
   async function fetchCourse() {
@@ -120,25 +126,26 @@
     if (!shortName || S.busy) return;
     S.busy = true; S.ok = null; S.status = t('cvImport.reading');
     try {
-      let kapitelPgn = '', source = 'idb', titles = [], pack = null;
+      let kapitelPgn = '', source = 'idb', titles = [], pack = null, missing = 0, total = 0, skipped = 0;
       const entries = await readAll(CONTENT_DB, 'content');
       const picked = Lib.pickChapters(entries, shortName);
       const auth = await readAuth();
-      if (auth && S.nameFor !== shortName) await ensureName(shortName);
+      await ensureName(shortName, auth);
       if (picked && picked.chapters.length) {
         kapitelPgn = Lib.joinChapters(picked.chapters);
         titles = picked.titles || [];
         pack = picked.packId || null;
+        missing = picked.missing; total = picked.total;
         if (!S.courseUuid) S.courseUuid = picked.courseUuid;
       } else {
         if (!auth) throw Object.assign(new Error(t('cvImport.err.login')), { shown: true });
-        const uuid = S.courseUuid || (await courseMeta(auth, shortName) || {}).uuid;
+        const uuid = S.courseUuid;
         if (!uuid) throw Object.assign(new Error(t('cvImport.err.noData')), { shown: true });
         const data = await apiGet(auth, '/users/' + encodeURIComponent(auth.uid) + '/courses/' + encodeURIComponent(uuid) + '/explorer?library=main');
         if (!S.courseName && data && data.title) S.courseName = data.title;
         const res = Lib.explorerToPgn(data, ChessCtor, { site: location.origin + '/courses/' + shortName, courseName: S.courseName });
         if (!res.pgn || !res.moves) throw Object.assign(new Error(t('cvImport.err.noData')), { shown: true });
-        kapitelPgn = res.pgn; source = 'explorer';
+        kapitelPgn = res.pgn; source = 'explorer'; skipped = res.skipped;
       }
       const name = S.courseName || Lib.pgnHeader(kapitelPgn, 'StudyName') || shortName;
       // Eine Partie je Linie (wie Chessable-Repertoires), dahinter die Musterpartien als eigenes Kapitel.
@@ -148,8 +155,14 @@
       const models = Lib.modelGamesToPgn(Lib.pickModelGames(entries, shortName, pack),
         { Chess: ChessCtor, courseName: name, round: lines.chapters + 1 });
       const pgn = lines.pgn + (models.games ? '\n' + models.pgn : '');
+      skipped += lines.skipped;
       S.status = t('cvImport.sending');
       if (!Rookhub) throw new Error(t('err.libMissing'));
+      // Der Import ersetzt den Kurs ganz. Hat dieser Browser womöglich weniger als RookHub, erst vergleichen.
+      if ((missing !== 0 || source === 'explorer' || !models.games)
+        && Lib.losesContent(await gespeichert(shortName), { pgn, missing, comments: source === 'idb' })) {
+        throw Object.assign(new Error(t('cvImport.err.fuller')), { shown: true });
+      }
       // Große Kurse in Teilen (v1.84.0, lib/rookhub-client.js courseImport).
       const body = { source: 'chessiverse', courseId: shortName, courseName: name, pgn };
       const r = await (Rookhub.courseImport
@@ -157,7 +170,9 @@
       : Rookhub.request('/api/extension/course-import', { method: 'POST', body: body }));
       const params = { name: (r && r.name) || name, count: lines.lines, source: t(SOURCE_KEYS[source]) };
       const done = r && r.created ? 'cvImport.doneCreated' : (r && r.unchanged ? 'cvImport.doneUnchanged' : 'cvImport.doneReplaced');
-      S.status = t(done, params) + (models.games && !(r && r.unchanged) ? ' ' + t('cvImport.models', { count: models.games }) : '');
+      S.status = t(done, params) + (models.games && !(r && r.unchanged) ? ' ' + t('cvImport.models', { count: models.games }) : '')
+        + (missing ? ' ' + t('cvImport.incomplete', { have: total - missing, total }) : '')
+        + (skipped ? ' ' + t('cvImport.skipped', { count: skipped }) : '');
       S.ok = true;
       try { chrome.storage.local.set({ rcCourseFetched: true }); } catch (e) { /* nur Einführung */ }
     } catch (e) {
@@ -170,8 +185,7 @@
 
   function state() {
     const shortName = currentCourse();
-    if (shortName && S.nameFor !== shortName) ensureName(shortName);
-    return { onCourse: !!shortName, courseId: shortName, courseName: shortName ? S.courseName : null, busy: S.busy, status: S.status, ok: S.ok };
+    return { onCourse: !!shortName, courseId: shortName, courseName: shortName && S.nameFor === shortName ? S.courseName : null, busy: S.busy, status: S.status, ok: S.ok };
   }
 
   chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {

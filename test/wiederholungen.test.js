@@ -312,11 +312,11 @@ function fortschritt({ kurs, stand }) {
     chrome: { runtime: { sendMessage: (m, cb) => { z.rookhub++; cb(stand()); } }, storage: { local: { get: (k, cb) => cb({}), set() {} } } },
     RepCheckCourseId: { COURSE_PAGE_RE: /^\/course\// },
   });
-  const z = { u, chessable: 0, rookhub: 0, PR: null };
+  const z = { u, chessable: 0, rookhub: 0, PR: null, S: {} };
   // Die Lib wird beim Laden gelesen — die Datei kennt sie über self.
   z.PR = u.ctx.RepCheckActivity.progress;
   z.PR.init({
-    S: {}, t: (k) => k, readConfig: async () => ({ url: 'https://rookhub.example', token: 'a' }), now: u.now,
+    S: z.S, t: (k) => k, readConfig: async () => ({ url: 'https://rookhub.example', token: 'a' }), now: u.now,
     cap: { bid: null, courseText: null }, currentCourseId: () => '7',
     chessableGet: async () => { z.chessable++; return kurs(); }, sleep: async () => {}, crawlPauseMs: () => 0, applySuggestedTarget() {},
   });
@@ -412,4 +412,14 @@ test('Trainingszeit: „hidden" und pagehide zusammen melden dieselbe Zeit nur e
   z.doc['w.pagehide'].forEach((fn) => fn());
   await ruhe();
   assert.deepStrictEqual(z.gesendet.map((g) => g.sek), [30]);
+});
+
+test('Fortschritt: fällt RookHub aus, bleibt der zuletzt gelesene Stand des Kurses stehen', async () => {
+  let ok = true;
+  const z = fortschritt({ kurs: () => KURS, stand: () => (ok ? { ok: true, body: { oids: ['11'] } } : { ok: false, status: 503 }) });
+  await z.PR.ensureProgress(true);
+  assert.deepStrictEqual([...z.S.importedOids], ['11']);
+  ok = false;
+  await z.PR.ensureProgress(true);
+  assert.deepStrictEqual([...z.S.importedOids], ['11']);
 });

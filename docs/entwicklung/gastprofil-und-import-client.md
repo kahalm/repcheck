@@ -33,6 +33,9 @@ Verbinden ist empfohlen, aber für „Kurs holen"/„Mitschnitt importieren" (al
   Boxen überschreibt der 1,5-s-Poll). Content-Scripts legen NIE von sich aus einen Gast an (ohne `ask` → `notConnected`),
   außer nach 401 eines Gast-Tokens: dann `rookhubGuest` verwerfen, einmal neu anlegen (`recreate`, Zustimmung lag vor)
   und die Anfrage wiederholen (`importRequest`). Ein echter Token wird bei 401 nie gegen einen Gast getauscht.
+- **Nur EIN Gast je Instanz**: `POST /api/extension/guest` geht immer über den Worker, der die Anfragen nacheinander abarbeitet
+  (`gastNacheinander` in background.js), `rookhubGuest` selbst speichert, bevor er antwortet, und einem zweiten Frager
+  (anderer Tab, Popup) den schon angelegten Gast derselben Instanz zurückgibt.
 - **Übernahme** (seit RookHub 1.179.0 serverseitig auch Partien, Analysen, geteilte Linien): Worker nach der Ein-Klick-Verbindung (`mergeGuestAfterPair`, eigene fetch-Kopie, Ergebnis in
   `rookhubPairing.guestMerge`), Popup nach „Token von Hand speichern", nach `done` (falls der Worker scheiterte) und bei
   jedem Öffnen mit Verbindung (`tryGuestMerge`). 200 oder 400 `guest_token_invalid` → `rookhubGuest` löschen (nur wenn
@@ -85,6 +88,10 @@ Ereignis schlafen, die Leitung schaffte ~0,5 MB/s).
   unter 3 MB bleiben (eine Riesenpartie hart, nie mitten in einem Ersatzzeichenpaar), `join('')` = PGN; (3) Teile nacheinander
   als `{ …, pgn: '', uploadId, part, parts, pgnPart }`, Status `import.sendingPart`. Ein abgerissener Teil (Port zu, Timeout,
   Netz) wird nach `PART_RETRY_MS` wiederholt — der Server überschreibt bzw. liefert das gemerkte Ergebnis. Höchstens 64 Teile.
+- **`storedCoursePgn(source, courseId, known)`**: Stand eines Kurses in RookHub als PGN. Mit `known` (zuletzt gelesener oder
+  gesendeter Text) fragt es erst `meta=true` und lädt nur bei anderem `hash` neu. Die Kurs-Welten lesen damit vor jedem
+  Sichern den aktuellen Stand und führen in ihn zusammen — `course-import` ersetzt den Kurs ganz, und ein zweiter Tab oder ein
+  anderer Rechner kann inzwischen mehr geholt haben.
 - **Ältere RookHub**: `pgn` ist in Teilen leer → 400 „…valid PGN“ auf Teil 0 → `err.rookhubTooOld`, kein Bruchstück gespeichert.
 - **413** wird in `responseError` immer zu `err.courseTooLarge` (auch die HTML-413, die vorher „invalid json“ hieß).
 - **Wachhalten**: `background.js` ruft während einer laufenden weitergereichten Anfrage alle `KEEPALIVE_MS` (20 s)

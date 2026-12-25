@@ -258,3 +258,34 @@ test('Abruf-Lauf mit Chessly-Prüfung: Backoff bei 429, Abbruch bei unerwarteter
   assert.strictEqual(res.unexpected.reason, 'json');
   assert.deepStrictEqual(saved, [1]);
 });
+
+test('Musterpartie: eine Nebenlinie, die in einen Knoten der Hauptpartie mündet, schneidet sie nicht ab', () => {
+  // 1.Nf3 Nf6 2.Nc3 d5; die Nebenlinie 1.Nc3 Nf6 hängt am selben Knoten „nach 2.Nc3" (der Graph kennt je Knoten einen Zug).
+  const b = new Chess();
+  const fen = ['Nf3', 'Nf6', 'Nc3', 'd5'].map((s) => { b.move(s); return b.fen(); });
+  const n = new Chess();
+  const neben = ['Nc3', 'Nf6'].map((s) => { n.move(s); return n.fen(); });
+  const g = graph([
+    ['0', null, null, START, ['a', 'x']],
+    ['a', '0', 'Nf3', fen[0], ['b']], ['b', 'a', 'Nf6', fen[1], ['c']], ['c', 'b', 'Nc3', fen[2], ['d']], ['d', 'c', 'd5', fen[3], []],
+    ['x', '0', 'Nc3', neben[0], ['y']], ['y', 'x', 'Nf6', neben[1], ['c']],
+  ]);
+  const pgn = Ly.lessonToGames(g, { model: true }).games[0].pgn;
+  assert.match(pgn, /\n\n1\. Nf3 \(1\. Nc3 Nf6 2\. Nc3\) 1\.\.\. Nf6 2\. Nc3 d5 \*$/);
+});
+
+test('unvollständig gelesene Lektion: alle ihre Partien tragen [RepCheckPartial], sie ersetzt keine vollständige und wird nicht erneut geholt', () => {
+  const halb = Ly.lessonToGames(verzweigt(), { courseName: 'K', pos: 1, Chess });
+  assert.ok(halb.skipped > 0 && halb.games.length > 1);
+  assert.ok(halb.games.every((g) => /^\[RepCheckPartial "\d+"\]$/m.test(g.pgn)));
+  assert.doesNotMatch(Ly.lessonToGames(study, { Chess }).games[0].pgn, /RepCheckPartial/);
+  const id = halb.lessonId;
+  const gespeichert = halb.games.map((g) => g.pgn).join('\n\n');
+  assert.ok(Ly.lessonIdsInPgn(gespeichert).has(id));
+  assert.ok(!Ly.lessonIdsInPgn(gespeichert.replace(/(RepCheckPartial ")\d+/g, '$10')).has(id), 'ältere Fassung des Lesers: neu holen');
+  const ganz = gespeichert.replace(/\[RepCheckPartial "\d+"\]\n/g, '');
+  assert.doesNotMatch(Ly.mergeCoursePgn(ganz, [halb], [id]).pgn, /RepCheckPartial/);
+  assert.match(Ly.mergeCoursePgn(gespeichert, [halb], [id]).pgn, /RepCheckPartial/);
+  // Anderes Format (Nicht-Eröffnungskurse): das neue gilt auch unvollständig.
+  assert.match(Ly.mergeCoursePgn(ganz.replace(/\[ChesslyLine/g, '[ChesslyFormat "1"]\n[ChesslyLine'), [halb], [id]).pgn, /RepCheckPartial/);
+});

@@ -14,6 +14,8 @@ Ausgelagert aus `CLAUDE.md` (Regeln, Grenzen und Sicherheit stehen dort). Versio
 
 **Lieferkette (S1-010)**: web-ext ist devDependency mit exakter Version in `package.json` + `package-lock.json`; beide Workflows holen es mit `npm ci --ignore-scripts` und rufen `../node_modules/.bin/web-ext` auf — nie mehr `npx web-ext@latest` (lief bis dahin mit den AMO-Secrets und dem Schreib-Token jeweils die neueste Version samt frisch aufgelöster Abhängigkeiten). Ein web-ext-Update ist ein bewusster Commit (`npm install --save-dev --save-exact web-ext@<version>`). Alle Actions sind auf Commit-SHAs gepinnt (Kommentar = Tag), jedes `actions/checkout` hat `persist-credentials: false`, beide Workflows haben oben `permissions: contents: read` (Schreibrecht nur für das GitHub-Release), die AMO-Keys gehen als `WEB_EXT_API_KEY`/`WEB_EXT_API_SECRET` per env an `web-ext sign`, nicht als Argument. `test/ci-workflows.test.js` hält auch das fest.
 
+**Bekannte Lücken**: `audit.yml` prüft `package-lock.json` jeden Montag, bei jeder Änderung daran (Push auf master, PR) und auf Handstart mit `npm audit --package-lock-only --audit-level=high`, ohne etwas zu installieren. Ein Fund macht nur diesen Lauf rot; Build und Release hängen nicht daran. Betroffen ist allein das Werkzeug (web-ext), die Erweiterung liefert keine npm-Pakete aus.
+
 **Firefox AMO — das Add-on ist LISTED (öffentliche addons.mozilla.org-Seite,
 NICHT self-hosted).**
 - Die CI (`.github/workflows/release.yml`, getriggert von Tag `v*.*.*`) reicht

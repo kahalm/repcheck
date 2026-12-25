@@ -24,7 +24,7 @@ Neue Plattform hinzufügen = neuen Adapter-Eintrag in `lib/site-adapters.js`. Re
 ## Prüfung über RookHub
 
 ### Verhalten
-- **Pro Review-Page** ein `POST /api/extension/analyze-game` mit `{ moves, kind, refresh, source?, white?, black? }`. Antwort: `{ deviation, gaps, inRepertoire, fenBeforeDeviation, repertoireFileCount, illegalMoveAt, code?, reason? }`. Der Move-Cache (`lastGameMovesKey`) verhindert Redundanz-Requests, wenn sich die Zugliste nicht aendert.
+- **Pro Review-Page** ein `POST /api/extension/analyze-game` mit `{ moves, kind, refresh, source?, white?, black? }`. Antwort: `{ deviation, gaps, inRepertoire, fenBeforeDeviation, repertoireFileCount, illegalMoveAt, code?, reason? }`. Der Move-Cache (`lastGameMovesKey`) verhindert Redundanz-Requests, wenn sich die Zugliste nicht aendert. Wechselt die Seite waehrend der Pruefung die Partie (`stillSameGame`: die geprueften Zuege sind nicht mehr der Anfang der Zugliste), wird das Ergebnis verworfen — keine Markierung, kein ✗, keine Karte.
 - **Gespielte Farbe** (v1.94.0, braucht eine RookHub mit der Lösung zu kahalm/rookhub#2): die Prüfung schickt Plattform und beide Spielernamen mit
   (`getGamePlayers` in `content/game-meta.js`), RookHub vergleicht sie mit den Plattform-Namen im Profil und prüft nur Repertoires dieser Farbe.
   Nur bei echter Partie-Adresse (`externalId`) und nur mit Konto, nicht mit Gastprofil (es hat keine Plattform-Namen). Antwortet die Plattform nicht

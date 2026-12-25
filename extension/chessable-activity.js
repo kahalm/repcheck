@@ -79,6 +79,17 @@
     return Rookhub.request(path, { method: 'POST', body: mit });
   }
 
+  // Linien eines Kurses, die schon auf RookHub liegen — für „Kurs holen", das danach entscheidet, was es bei Chessable abruft.
+  // Anders als die Anzeige (PR.fetchImportedOids) nie stillschweigend „keine": der Client wiederholt vorübergehende Fehler
+  // (RookHub startet neu), danach wirft er. Nur ein RookHub ohne diesen Endpunkt (404) kennt keine.
+  async function requireImportedOids(bid) {
+    if (!Rookhub) throw new Error(t('err.libMissing'));
+    try {
+      const r = await Rookhub.request('/api/extension/chessable/progress?bid=' + encodeURIComponent(bid), { method: 'GET' });
+      return r && Array.isArray(r.oids) ? r.oids : [];
+    } catch (e) { if (e && e.status === 404) return []; throw e; }
+  }
+
   // ---- Teil-Dateien verdrahten (chessable-activity/*.js, per Manifest VOR dieser Datei geladen) ----
   // Seit der Zerlegung Z36 liegen Trainingszeit, Kurs-Kontext, Mitschnitt, Karten, Chessable-Abrufe, Abbruch-Meldungen, Kurs holen,
   // Import-Wege/Popup-Bruecke und Fortschritt in eigenen Dateien; hier bleiben Sprache, Config, RookHub-Client, die
@@ -122,7 +133,7 @@
   });
   CI.init({
     S, t, readConfig: readImportConfig, cap, pageCourseId: CX.pageCourseId, bestCourseName: CX.bestCourseName, setStatus: BR.setStatus,
-    fetchImportedOids: PR.fetchImportedOids, ensureProgress, listCacheGet: FE.listCacheGet,
+    requireImportedOids, ensureProgress, listCacheGet: FE.listCacheGet,
     listCachePut: FE.listCachePut, chessableGetChecked: FE.chessableGetChecked, harvestFromList: CA.harvestFromList,
     harvestFromGame: CA.harvestFromGame, sleep: FE.sleep, crawlPauseMs: FE.crawlPauseMs, ingestChunk: BR.ingestChunk,
     ingestLiveInParts: BR.ingestLiveInParts, markCourseFetched: BR.markCourseFetched, showNotOwned: BN.showNotOwned,

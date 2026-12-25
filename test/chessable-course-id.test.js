@@ -91,7 +91,7 @@ function ladeActivity(pathname, links) {
     newSessionId: () => 'sitzung',
     ensureProgress: () => {},
     Crawl: {},
-    fetchImportedOids: async (bid) => { log.geholt.push(bid); throw new Error('Halt nach der Kurs-ID'); },
+    requireImportedOids: async (bid) => { log.geholt.push(bid); throw new Error('Halt nach der Kurs-ID'); },
   };
   const namen = Object.keys(deps);
   const rumpf = 'let bridgedCourseId = null, bridgedCourseIdSource = null, bridgedCourseName = null;\n'

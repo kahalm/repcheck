@@ -333,3 +333,66 @@ test('Content-Script: schreibt nichts in den Speicher der Seite, POST nur an die
   const methoden = [...src.matchAll(/rpc\('([A-Za-z]+)'/g)].map((m) => m[1]).sort();
   assert.deepStrictEqual([...new Set(methoden)], ['GetCourseLearningSession', 'GetCourseTrainingForLearning']);
 });
+
+// ---- Zwischenspeichern, das ausfällt ----
+
+function sicherLauf(fehler, n = 45) {
+  const gesendet = [];
+  const { log, run } = lauf({ variations: variations(n), pauseMs: () => 0, save: async (games) => {
+    gesendet.push(games.length);
+    const f = fehler(gesendet.length);
+    if (f) throw f;
+  } });
+  return run().then((r) => ({ r, gesendet, geholt: log.filter((x) => x[0] === 'fetch').length }));
+}
+const mitStatus = (status, extra) => Object.assign(new Error('x' + status), { status }, extra);
+
+test('Lauf: fällt ein Zwischenspeichern aus, geht er weiter und das Ungesicherte beim nächsten Mal mit', async () => {
+  const { r, gesendet, geholt } = await sicherLauf((i) => (i <= 2 ? mitStatus(i === 1 ? 503 : 0) : null));
+  assert.deepStrictEqual([r.error, geholt], [null, 45]);
+  assert.deepStrictEqual(gesendet, [10, 20, 30, 40, 45]);
+});
+
+test('Lauf: scheitert erst die letzte Zwischensicherung, werden am Ende doch alle gesendet', async () => {
+  const { r, gesendet } = await sicherLauf((i) => (i === 2 ? mitStatus(504) : null), 20);
+  assert.strictEqual(r.error, null);
+  assert.deepStrictEqual(gesendet, [10, 20, 20]);
+});
+
+test('Lauf: drei Ausfälle in Folge beenden ihn, am Ende ein letzter Versuch', async () => {
+  const { r, gesendet, geholt } = await sicherLauf((i) => (i <= 3 ? mitStatus(503) : null));
+  assert.strictEqual(r.error.status, 503);
+  assert.strictEqual(geholt, 30);
+  assert.deepStrictEqual(gesendet, [10, 20, 30, 30]);
+});
+
+test('Lauf: ein bleibender Fehler (Token ungültig, abgelehnt, zu groß) beendet ihn sofort, ohne es noch einmal zu versuchen', async () => {
+  for (const e of [mitStatus(401, { tokenInvalid: true }), mitStatus(400), mitStatus(413, { courseTooLarge: true }), mitStatus(0, { notConnected: true })]) {
+    const { r, gesendet, geholt } = await sicherLauf(() => e);
+    assert.strictEqual(r.error, e);
+    assert.deepStrictEqual([geholt, gesendet], [10, [10]]);
+  }
+});
+
+// ---- Unvollständig gelesene Varianten ----
+
+test('unlesbarer Zug: die Partie trägt [RepCheckPartial], der Lauf zählt sie; dieselbe Fassung des Lesers holt sie nicht noch einmal', async () => {
+  const g = L.trainingToGame(training(V1, [ply('d4', 'w', 1), ply('Qxh7', 'b', 1), ply('c4', 'w', 2)]), { Chess });
+  assert.deepStrictEqual([g.moves, g.skipped], [1, 2]);
+  assert.match(g.pgn, /^\[RepCheckPartial "\d+"\]$/m);
+  assert.strictEqual(L.partialVersionOf(g.pgn), L.PARSER_VERSION);
+  assert.strictEqual(L.partialVersionOf(L.trainingToGame(training(V1, [ply('d4', 'w', 1)]), { Chess }).pgn), null);
+  assert.ok(L.variationIdsInPgn(g.pgn).has(g.variationId), 'gilt als geholt');
+  assert.strictEqual(L.variationIdsInPgn(g.pgn.replace(/(RepCheckPartial ")\d+/, '$1' + (L.PARSER_VERSION - 1))).size, 0, 'ältere Fassung: neu holen');
+  const { run } = lauf({ toGame: (text, v) => ({ variationId: v.id, pgn: 'p', skipped: v.id === 'v1' ? 3 : 0 }) });
+  assert.strictEqual((await run()).partial, 1);
+});
+
+test('Zusammenführen: eine unvollständige Fassung ersetzt keine vollständige, eine vollständige jede', () => {
+  const pgn = (zuege, kopf) => '[Event "K"]\n[ChesscomVariationId "a"]\n' + (kopf || '') + '\n' + zuege + ' *';
+  const halb = pgn('1. d4', '[RepCheckPartial "1"]\n'), ganz = pgn('1. d4 d5');
+  const m = (alt, neu) => L.mergeCoursePgn(alt, [{ variationId: 'a', pgn: neu }], ['a']).pgn.trim();
+  assert.strictEqual(m(ganz, halb), ganz);
+  assert.strictEqual(m(halb, ganz), ganz);
+  assert.strictEqual(m('', halb), halb);
+});

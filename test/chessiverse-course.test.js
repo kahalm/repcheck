@@ -59,6 +59,41 @@ test('mehrere Stände eines Kurses: der des neuesten Bootstrap-Eintrags gewinnt'
   assert.ok(r.chapters[0].includes('Wayward'));
 });
 
+test('unvollständig geladen: fehlende Kapitel werden gezählt, die Titel folgen der Kapitelnummer', () => {
+  const b = boot(PACK, 9);
+  b.data.manifest.chapters.push({ id: '2', title: 'Chapter 3' });
+  const r = L.pickChapters([b, kapitel(PACK, 0, KAPITEL1), kapitel(PACK, 2, KAPITEL2)], 'waywardcounter');
+  assert.deepStrictEqual([r.total, r.missing], [3, 1]);
+  assert.deepStrictEqual(r.titles, ['Wayward Counter: Chapter 1', 'Chapter 3']);
+  const voll = L.pickChapters([b, kapitel(PACK, 0, KAPITEL1), kapitel(PACK, 1, ' '), kapitel(PACK, 2, KAPITEL2)], 'waywardcounter');
+  assert.deepStrictEqual([voll.total, voll.missing, voll.chapters.length], [3, 0, 2], 'geladen, aber leer: fehlt nicht');
+});
+
+test('Vollständigkeit unbekannt (missing null): Stand ohne Manifest oder ein neuerer angekündigt; sonst zählt das Manifest des gelesenen Stands', () => {
+  const ALT = 'a'.repeat(64);
+  const zahlen = (...e) => { const r = L.pickChapters(e, 'waywardcounter'); return [r.packId, r.total, r.missing]; };
+  assert.deepStrictEqual(zahlen(kapitel(PACK, 0, KAPITEL1)), [PACK, 1, null], 'gar kein Manifest');
+  assert.deepStrictEqual(zahlen(boot(PACK, 9), kapitel(ALT, 0, KAPITEL1)), [ALT, 1, null], 'nur das Manifest eines anderen Stands');
+  assert.deepStrictEqual(zahlen(boot(PACK, 9), boot(ALT, 8), kapitel(ALT, 0, KAPITEL1)), [ALT, 2, 1], 'eigenes Manifest: eines fehlt');
+  assert.deepStrictEqual(zahlen(boot(PACK, 9), boot(ALT, 8), kapitel(ALT, 0, KAPITEL1), kapitel(ALT, 1, KAPITEL2)), [ALT, 2, null], 'ganz geladen, aber veraltet');
+  assert.deepStrictEqual(zahlen(boot(PACK, 9), kapitel(PACK, 0, KAPITEL1), kapitel(PACK, 1, KAPITEL2)), [PACK, 2, 0]);
+});
+
+test('losesContent: Kapitel, Musterpartien oder Kommentare, die der neue Stand nicht hat', () => {
+  const g = (black, zuege) => '[Event "K"]\n[White "x"]\n[Black "' + black + '"]\n\n' + zuege + ' *';
+  const pgn = (...gs) => gs.join('\n\n') + '\n';
+  const voll = pgn(g('A', '1. e4 { gut }'), g('B', '1. d4'), g('Model Games', '{ Intro } 1. c4'));
+  const verliert = (neu, o) => L.losesContent(voll, Object.assign({ pgn: neu, missing: 0, comments: true }, o));
+  assert.strictEqual(L.losesContent('', { pgn: '', missing: 2, comments: false }), false, 'noch nichts gespeichert');
+  assert.strictEqual(verliert(voll), false);
+  assert.strictEqual(verliert(pgn(g('A', '1. e4'), g('Model Games', '1. c4')), { missing: 1 }), true, 'Kapitel fehlt');
+  assert.strictEqual(verliert(pgn(g('A', '1. e4'), g('Model Games', '1. c4')), { missing: null }), true, 'vielleicht fehlt eines');
+  assert.strictEqual(verliert(pgn(g('Neu', '1. e4'), g('Model Games', '1. c4'))), false, 'vollständig geladen: der Kurs wurde umgebaut');
+  assert.strictEqual(verliert(pgn(g('A', '1. e4'), g('B', '1. d4'))), true, 'Musterpartien fehlen');
+  assert.strictEqual(verliert(voll, { comments: false }), true, 'Quelle ohne Kommentare');
+  assert.strictEqual(L.losesContent(pgn(g('A', '1. e4'), g('Model Games', '{ Intro } 1. c4')), { pgn: voll, missing: 0, comments: false }), false);
+});
+
 test('ohne Bootstrap: der Stand mit den meisten Kapiteln', () => {
   const r = L.pickChapters([kapitel('b', 0, '[Event "b"] 1. e4 *'), kapitel(PACK, 0, KAPITEL1), kapitel(PACK, 1, KAPITEL2)], 'waywardcounter');
   assert.strictEqual(r.chapters.length, 2);

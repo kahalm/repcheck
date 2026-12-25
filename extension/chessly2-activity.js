@@ -241,10 +241,7 @@
   }
 
   // ---- RookHub ----
-  async function gespeichertesPgn(cid) {
-    const r = await Rookhub.request('/api/extension/course-import?source=chessly&courseId=' + encodeURIComponent(cid), { method: 'GET' });
-    return r && r.found && typeof r.pgn === 'string' ? r.pgn : '';
-  }
+  function gespeichertesPgn(cid, bekannt) { return Rookhub.storedCoursePgn('chessly', cid, bekannt); }
 
   function kursName(cid) { return S.names.get(cid) || cid; }
 
@@ -266,6 +263,7 @@
     return res && res.games.length ? res : null;
   }
 
+  // Liefert { result, pgn }: die Antwort von RookHub und den gesendeten Stand.
   async function nachRookhub(cid, tree, basePgn, fresh) {
     const order = tree.studies.filter((s) => s.fetchable).map((s) => s.id);
     const merged = L2.mergeCoursePgn(basePgn, fresh.map((f) => ({ lessonId: f.lessonId, games: f.games })), order);
@@ -273,9 +271,8 @@
     const body = istLegacy(cid)
       ? { source: 'chessly', courseId: cid, courseName: kursName(cid), kind: L2.legacyKindOf(kursName(cid), S.tags.get(cid)), target: 'course', pgn: merged.pgn }
       : { source: 'chessly', courseId: cid, courseName: kursName(cid), kind: L2.kindOf(kursName(cid)), pgn: merged.pgn };
-    return (Rookhub.courseImport
-      ? Rookhub.courseImport(body, { onProgress: ({ part, parts }) => { S.status = t('import.sendingPart', { part, parts }); } })
-      : Rookhub.request('/api/extension/course-import', { method: 'POST', body: body }));
+    const result = await Rookhub.courseImport(body, { onProgress: ({ part, parts }) => { S.status = t('import.sendingPart', { part, parts }); } });
+    return { result, pgn: merged.pgn };
   }
 
   // ---- Unerwartete Antwort: Hinweis, Karte, Meldung ----
@@ -313,6 +310,9 @@
     } catch (e) { /* ohne Karte bleibt der Popup-Hinweis */ }
   }
 
+  // Zugang und Verzeichnis gehören zu keinem Kurs; RookHub nimmt die Meldung nur mit einer Kurs-Kennung an.
+  const OHNE_KURS = 'catalog';
+
   async function chesslyMelden(cid, name, u, saved) {
     const hinweis = {
       at: Date.now(), courseId: cid, courseName: name || null, detail: chesslyDetail(u),
@@ -329,7 +329,7 @@
       const res = await Rookhub.request('/api/extension/course-import/unexpected-response', {
         method: 'POST',
         body: {
-          source: 'chessly', courseId: cid || null, courseName: name ? String(name).slice(0, 300) : null,
+          source: 'chessly', courseId: cid || OHNE_KURS, courseName: name ? String(name).slice(0, 300) : null,
           endpoint: u.endpoint, variationId: u.variationId || null, status: u.status, reason: u.reason,
           message: u.message, snippet: u.snippet, extensionVersion: version,
         },
@@ -342,6 +342,8 @@
       }
     } catch (e) { /* Meldung best effort */ }
   }
+
+  function unvollstaendigText(count) { return count ? ' ' + t('import.partial', { count }) : ''; }
 
   function fertigText(r, name, n, legacy) {
     const p = { name: (r && r.name) || name, count: n };
@@ -365,7 +367,7 @@
 
   // Ergebnis: { done, saved, result, upToDate, empty } | { unexpected, saved } | { auth } | { stopped, saved } | { error }
   async function einenKurs(cid, vorspann) {
-    const basePgn = await gespeichertesPgn(cid);
+    let basePgn = await gespeichertesPgn(cid);
     const legacy = istLegacy(cid);
     let tree = S.trees.get(cid);
     if (!tree) {
@@ -429,15 +431,17 @@
       onThrottle: ({ status, ms, attempt, max }) => { S.status = t('clImport.throttled', { status, seconds: Math.round(ms / 1000), attempt, max }); },
       save: async (games) => {
         S.status = t('ccImport.saving');
-        gesichert = await nachRookhub(cid, tree, basePgn, games);
+        basePgn = await gespeichertesPgn(cid, basePgn);   // was inzwischen ein anderer Tab gespeichert hat, bleibt erhalten
+        const g = await nachRookhub(cid, tree, basePgn, games);
+        gesichert = g.result; basePgn = g.pgn;
         savedCount = games.length;
       },
     });
     if (res.unexpected) return { unexpected: res.unexpected, saved: savedCount };
     if (res.error) return { error: res.error, saved: savedCount };
     if (res.auth) return { auth: true, saved: savedCount };
-    if (res.stopped) return { stopped: true, saved: savedCount };
-    return { done: true, saved: savedCount, result: gesichert, total: studies.length };
+    if (res.stopped) return { stopped: true, saved: savedCount, partial: res.partial };
+    return { done: true, saved: savedCount, partial: res.partial, result: gesichert, total: studies.length };
   }
 
   async function zugangPruefen() {
@@ -466,11 +470,11 @@
       if (z.unexpected) { await chesslyMelden(cid, kursName(cid), z.unexpected, 0); return; }
       const r = await einenKurs(cid, '');
       if (r.unexpected || r.error || r.auth) { await abschluss(r, cid); return; }
-      if (r.stopped) { S.ok = true; S.status = t('clImport2.stopped', { count: r.saved }); return; }
+      if (r.stopped) { S.ok = true; S.status = t('clImport2.stopped', { count: r.saved }) + unvollstaendigText(r.partial); return; }
       S.ok = true;
       if (r.empty) S.status = t('clImport2.err.noStudies');
       else if (r.upToDate) S.status = t('clImport2.nothingNew', { count: r.total });
-      else S.status = fertigText(r.result, kursName(cid), r.saved, istLegacy(cid));
+      else S.status = fertigText(r.result, kursName(cid), r.saved, istLegacy(cid)) + unvollstaendigText(r.partial);
       if (r.saved) try { chrome.storage.local.set({ rcCourseFetched: true }); } catch (e) { /* nur Einführung */ }
     } catch (e) {
       S.ok = false;
@@ -508,7 +512,7 @@
   async function alleHolen(opts) {
     if (S.busy || !L2 || !Cc) return;
     S.busy = true; S.stop = false; S.ok = null; S.progress = ''; S.mode = 'all'; S.abrufe = 0; S.status = t('clImport2.reading');
-    const z = { neu: 0, aktuell: 0, leer: 0, studies: 0, uebersprungen: 0 };
+    const z = { neu: 0, aktuell: 0, leer: 0, studies: 0, uebersprungen: 0, unvollstaendig: 0 };
     const resume = !!(opts && opts.resume);
     try {
       if (!Rookhub) throw new Error(t('err.libMissing'));
@@ -531,13 +535,14 @@
         const c = kurse[i];
         // Im abgebrochenen Lauf schon fertig: weder /tree noch RookHub-Abruf.
         if (fertig.has(String(c.id).toLowerCase())) { z.uebersprungen++; continue; }
-        if (S.stop) { S.ok = true; S.status = t('clImport2.allStopped', { done: i, total: kurse.length, count: z.studies }); return; }
+        if (S.stop) { S.ok = true; S.status = t('clImport2.allStopped', { done: i, total: kurse.length, count: z.studies }) + unvollstaendigText(z.unvollstaendig); return; }
         const vorspann = t('clImport2.allCourse', { done: i + 1, total: kurse.length, name: c.name || c.id }) + ' · ';
         S.progress = vorspann.replace(/ · $/, '');
         const r = await einenKurs(c.id, vorspann);
         z.studies += r.saved || 0;
+        z.unvollstaendig += r.partial || 0;
         if (r.unexpected || r.error || r.auth) { await abschluss(r, c.id); return; }
-        if (r.stopped) { S.ok = true; S.status = t('clImport2.allStopped', { done: i, total: kurse.length, count: z.studies }); return; }
+        if (r.stopped) { S.ok = true; S.status = t('clImport2.allStopped', { done: i, total: kurse.length, count: z.studies }) + unvollstaendigText(z.unvollstaendig); return; }
         if (r.empty) z.leer++;
         else if (r.upToDate) z.aktuell++;
         else z.neu++;
@@ -547,9 +552,9 @@
       laufLoeschen();
       S.ok = true;
       S.progress = '';
-      S.status = z.uebersprungen
+      S.status = (z.uebersprungen
         ? t('clImport2.allDoneResumed', { total: kurse.length, skipped: z.uebersprungen, updated: z.neu, current: z.aktuell, count: z.studies })
-        : t('clImport2.allDone', { total: kurse.length, updated: z.neu, current: z.aktuell, count: z.studies });
+        : t('clImport2.allDone', { total: kurse.length, updated: z.neu, current: z.aktuell, count: z.studies })) + unvollstaendigText(z.unvollstaendig);
       if (z.studies) try { chrome.storage.local.set({ rcCourseFetched: true }); } catch (e) { /* nur Einführung */ }
     } catch (e) {
       S.ok = false;
@@ -562,7 +567,7 @@
   // ---- Mitschnitt importieren (kein Abruf bei Chessly) ----
   async function mitschnittImport() {
     const cid = currentCourseId();
-    if (!cid || S.busy || !L2) return;
+    if (!cid || S.busy || !L2 || !Cc) return;
     const legacy = istLegacy(cid);
     const tree = S.trees.get(cid) || (legacy ? legacyBaumAusStand(cid) : null);
     if (!tree) { S.ok = false; S.status = t('clImport.err.course'); return; }
@@ -586,9 +591,9 @@
       }
       if (!fresh.length) throw Object.assign(new Error(t('clImport2.err.noCaptured')), { shown: true });
       const basePgn = await gespeichertesPgn(cid);
-      const r = await nachRookhub(cid, tree, basePgn, fresh);
+      const r = (await nachRookhub(cid, tree, basePgn, fresh)).result;
       S.ok = true;
-      S.status = fertigText(r, kursName(cid), fresh.length, legacy);
+      S.status = fertigText(r, kursName(cid), fresh.length, legacy) + unvollstaendigText(fresh.filter(Cc.isPartial).length);
       try { chrome.storage.local.set({ rcCourseFetched: true }); } catch (e) { /* nur Einführung */ }
     } catch (e) {
       S.ok = false;

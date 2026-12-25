@@ -33,6 +33,10 @@
   const AVAIL_NO_MS = 30 * 60 * 1000;        // fehlt (404/405/503 videos_not_configured/401): 30 min
   const AVAIL_ERR_MS = 2 * 60 * 1000;        // Netz/sonstiger Status: bald erneut
   const REPORTED_KEY = 'rcVideoReported';    // schon an RookHub gemeldete Anbieter-Fehler (je Video + Art), v1.88.6
+  // Keine Anfrage bleibt für immer offen: großzügig für ein Stück oder Segment an einer langsamen Leitung, kurz für Nebensachen
+  // (Aufräumen, Meldung, Fähigkeits-Abfrage).
+  const FETCH_TIMEOUT_MS = 5 * 60 * 1000;
+  const SIDE_TIMEOUT_MS = 30 * 1000;
   const MAX_FAIL_STREAK = 2;                 // so viele gescheiterte Videos hintereinander → anhalten (v1.88.6)
 
   function emptyState() { return { running: false, queue: [], current: null, done: [], errors: [] }; }
@@ -45,8 +49,37 @@
     const now = env.now || (() => Date.now());
     let busy = false;
     let again = false;           // run() kam, während ein Lauf noch endete → danach erneut prüfen (v1.88.3)
-    let cancel = null;           // 'current' | 'all' | 'pause' | null
+    let cancel = null;           // 'current' | 'all' | 'pause' | 'block' | 'resume' (Anhalten zurückgenommen) | null
+    const offen = new Set();     // laufende Anfragen des Laufs (je eine Funktion, die sie abbricht)
     let lastSave = 0;
+
+    // ---- Anhalten, Abbrechen, Zeitgrenze ----
+    const abgebrochen = () => Object.assign(new Error('cancelled'), { code: 'cancelled', grund: cancel });
+    const abbruch = () => { if (cancel && cancel !== 'resume') throw abgebrochen(); };
+    // Pause/Abbrechen wirkt sofort: auch eine Anfrage, auf die niemand antwortet, hält den Lauf nicht fest.
+    function halteAn(art) {
+      cancel = art;
+      for (const f of [...offen]) f();
+    }
+    // Eine Anfrage samt Lesen der Antwort (`lesen(res)`). `lauf`: gehört zum laufenden Video, endet mit Pause/Abbrechen.
+    async function abruf(url, init, o, lesen) {
+      if (o.lauf) abbruch();
+      const ac = typeof AbortController === 'function' ? new AbortController() : null;
+      let ende = null;
+      const vorzeitig = new Promise((_, reject) => { ende = (e) => { reject(e); if (ac) ac.abort(); }; });
+      const ms = o.timeoutMs || env.fetchTimeoutMs || FETCH_TIMEOUT_MS;
+      const uhr = setTimeout(() => ende(Object.assign(new Error('timeout after ' + Math.round(ms / 1000) + ' s'), { code: 'timeout' })), ms);
+      const stopp = () => ende(abgebrochen());
+      if (o.lauf) offen.add(stopp);
+      try {
+        return await Promise.race([(async () => lesen(await env.fetch(url, ac ? Object.assign({ signal: ac.signal }, init) : init)))(), vorzeitig]);
+      } finally { clearTimeout(uhr); offen.delete(stopp); }
+    }
+    // Warten vor einer Wiederholung; im Lauf in kurzen Schritten, damit Pause/Abbrechen sofort greift.
+    async function warte(ms, lauf) {
+      if (!lauf) { await sleep(ms); return; }
+      for (let rest = ms; rest > 0; rest -= 1000) { abbruch(); await sleep(Math.min(rest, 1000)); }
+    }
 
     async function load() {
       const st = await env.storeGet(STATE_KEY);
@@ -82,6 +115,9 @@
     async function saveSoon(st) { if (now() - lastSave >= 1000) await saveCur(st); }
 
     // ---- RookHub ----
+    // Anfragen des laufenden Videos: enden mit Pause/Abbrechen (Aufräumen danach und Abfragen des Popups nicht).
+    const rhLauf = (method, path, opts) => rookhub(method, path, Object.assign({ lauf: true }, opts));
+    // opts: bytes | text+contentType | json, lauf, einmal (keine Wiederholung), timeoutMs.
     async function rookhub(method, path, opts) {
       const cfg = await env.rookhubConfig();
       if (!cfg || !cfg.url || !cfg.token) throw Object.assign(new Error('not connected to RookHub'), { code: 'not_connected' });
@@ -96,23 +132,22 @@
       let attempt = 0;
       for (;;) {
         attempt++;
-        let res;
+        let res, text;
         try {
-          res = await env.fetch(base + path, { method, headers, body, credentials: 'omit' });
+          [res, text] = await abruf(base + path, { method, headers, body, credentials: 'omit' }, o, async (x) => [x, await x.text()]);
         } catch (e) {
-          if (attempt >= 5) throw e;
-          await sleep(Math.min(30000, 5000 * attempt));
+          if (o.einmal || attempt >= (e && e.code === 'timeout' ? 2 : 5) || (e && e.code === 'cancelled')) throw e;
+          await warte(Math.min(30000, 5000 * attempt), o.lauf);
           continue;
         }
-        const text = await res.text();
         let data = null;
         try { data = text ? JSON.parse(text) : null; } catch (e) { data = null; }
-        if (res.status === 429 && attempt < 8) {
+        if (res.status === 429 && attempt < 8 && !o.einmal) {
           const ra = Number(res.headers && res.headers.get && res.headers.get('Retry-After'));
-          await sleep((Number.isFinite(ra) && ra > 0 ? ra : 10) * 1000);
+          await warte((Number.isFinite(ra) && ra > 0 ? ra : 10) * 1000, o.lauf);
           continue;
         }
-        if ([502, 503, 504].includes(res.status) && attempt < 6) { await sleep(Math.min(30000, 5000 * attempt)); continue; }
+        if ([502, 503, 504].includes(res.status) && attempt < 6 && !o.einmal) { await warte(Math.min(30000, 5000 * attempt), o.lauf); continue; }
         if (res.status === 401) throw Object.assign(new Error('RookHub: token invalid (401)'), { code: 'auth' });
         if (!res.ok) {
           const err = new Error('RookHub ' + method + ' ' + path.split('?')[0] + ': ' + ((data && data.message) || ('HTTP ' + res.status)));
@@ -143,25 +178,27 @@
       const o = opts || {};
       const kind = o.kind || (o.bytes ? 'bytes' : 'text');
       for (let attempt = 1; ; attempt++) {
-        let res;
+        let res = null, text = null, data = null;
+        const header = (k) => (res.headers && typeof res.headers.get === 'function' ? res.headers.get(k) : null);
+        const contentType = () => header('Content-Type') || '';
         try {
           const headers = {};
           if (o.range) headers.Range = o.range;
-          res = await env.fetch(url, { method: 'GET', headers, credentials: 'omit', cache: 'no-store' });
+          await abruf(url, { method: 'GET', headers, credentials: 'omit', cache: 'no-store' }, { lauf: true }, async (x) => {
+            res = x;
+            if (kind === 'bytes' && res.ok && !/^text\/|json/i.test(contentType())) data = new Uint8Array(await res.arrayBuffer());
+            else { try { text = await res.text(); } catch (e) { text = ''; } }
+          });
         } catch (e) {
-          if (attempt >= 2) throw e;
-          await sleep(PROVIDER_RETRY_MS);
+          if (attempt >= 2 || (e && e.code === 'cancelled')) throw e;
+          await warte(PROVIDER_RETRY_MS, true);
           continue;
         }
-        const header = (k) => (res.headers && typeof res.headers.get === 'function' ? res.headers.get(k) : null);
-        const ct = header('Content-Type') || '';
-        let text = null, data = null;
-        if (kind === 'bytes' && res.ok && !/^text\/|json/i.test(ct)) data = new Uint8Array(await res.arrayBuffer());
-        else { try { text = await res.text(); } catch (e) { text = ''; } }
+        const ct = contentType();
         const bad = Hls.classifyResponse({ status: res.status, contentType: ct, redirected: !!res.redirected, finalUrl: res.url || '',
           kind, text: text == null ? '' : String(text), byteLength: data ? data.length : null });
         if (!bad) return data || text;
-        if (bad.retry && attempt < 2) { await sleep(PROVIDER_RETRY_MS); continue; }
+        if (bad.retry && attempt < 2) { await warte(PROVIDER_RETRY_MS, true); continue; }
         const ra = res.status === 429 ? Hls.retryAfterSec(header('Retry-After'), now()) : null;
         throw providerError(url, { status: res.status, reason: bad.reason, block: bad.block, contentType: String(ct).slice(0, 100),
           retryAfterSec: ra, snippet: text ? Hls.cleanSnippet(text) : null });
@@ -182,7 +219,7 @@
         if (!cfg || !cfg.url || !cfg.token) return;
         const base = String(cfg.url).replace(/\/+$/, '');
         if (!/^https:\/\//i.test(base) && !/^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(base)) return;
-        await env.fetch(base + '/api/extension/videos/unexpected-response', {
+        await abruf(base + '/api/extension/videos/unexpected-response', {
           method: 'POST', credentials: 'omit',
           headers: { Authorization: 'Bearer ' + cfg.token, Accept: 'application/json', 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -192,7 +229,7 @@
             contentType: p.contentType || null, blocked: !!p.block, snippet: p.snippet || null,
             extensionVersion: env.version || null, browser: env.browser || null,
           }),
-        });
+        }, { timeoutMs: SIDE_TIMEOUT_MS }, () => null);
       } catch (e) { /* Meldung best effort */ }
     }
 
@@ -211,19 +248,19 @@
 
     // Liegt das Video schon im eigenen Konto, schickt ein erneutes Sichern nur die Metadaten (Titel, Abschnitte) über claim —
     // RookHub aktualisiert damit das eigene Video (v1.88.3; ältere Instanzen antworten „schon vorhanden" ohne Änderung).
-    async function refreshMeta(item) {
+    async function refreshMeta(item, lauf) {
       const body = Hls.uploadBody(item);
       if (item.source === 'chessable') delete body.durationSec;   // aus getCourse, auf Minuten gerundet — die echte steht schon dort
-      try { await rookhub('POST', '/api/extension/videos/claim', { json: body }); return true; } catch (e) { return false; }
+      try { await rookhub('POST', '/api/extension/videos/claim', { json: body, lauf }); return true; } catch (e) { return false; }
     }
 
     async function tryClaim(st, item, streams, body, totalSec) {
       let lk;
       try {
-        lk = await rookhub('GET', '/api/extension/videos/lookup?source=' + encodeURIComponent(item.source) + '&vimeoId=' + encodeURIComponent(body.vimeoId));
-      } catch (e) { return null; }
+        lk = await rhLauf('GET', '/api/extension/videos/lookup?source=' + encodeURIComponent(item.source) + '&vimeoId=' + encodeURIComponent(body.vimeoId));
+      } catch (e) { if (e && e.code === 'cancelled') throw e; return null; }
       if (!lk) return null;
-      if (lk.mine) { await refreshMeta(item); return { videoId: lk.videoId || null, skipped: true }; }
+      if (lk.mine) { await refreshMeta(item, true); return { videoId: lk.videoId || null, skipped: true }; }
       if (!lk.available) return null;
       const cur = st.current;
       cur.phase = 'claim';
@@ -234,7 +271,7 @@
         if (first.length != null && bytes.length > first.length && !first.offset) bytes = bytes.subarray(0, first.length);
         // (Pausier-Schutz: ein 'provider_blocked' aus diesem Abruf geht unten weiter nach oben)
         const proof = { firstSegmentSha256: await sha256Hex(bytes), firstSegmentBytes: bytes.length, durationSec: totalSec || lk.durationSec || undefined };
-        const r = await rookhub('POST', '/api/extension/videos/claim', { json: Object.assign({}, body, { proof }) });
+        const r = await rhLauf('POST', '/api/extension/videos/claim', { json: Object.assign({}, body, { proof }) });
         return { videoId: (r && r.videoId) || null, claimed: true };
       } catch (e) {
         if (e && (e.code === 'cancelled' || e.code === 'provider_blocked')) throw e;
@@ -288,11 +325,11 @@
       if (geteilt) return geteilt;
       cur.phase = 'config';
 
-      let up = await rookhub('POST', '/api/extension/videos/uploads', { json: body });
+      let up = await rhLauf('POST', '/api/extension/videos/uploads', { json: body });
       if (up && (up.alreadyExists || up.state === 'done')) return { videoId: up.videoId || null, skipped: true };
       if (up && up.state === 'failed') {
-        await rookhub('DELETE', uploadPath(up.uploadId)).catch(() => null);
-        up = await rookhub('POST', '/api/extension/videos/uploads', { json: body });
+        await rhLauf('DELETE', uploadPath(up.uploadId)).catch(() => null);
+        up = await rhLauf('POST', '/api/extension/videos/uploads', { json: body });
       }
       if (up && up.state === 'processing') return pollDone(st, up.uploadId);
 
@@ -306,8 +343,8 @@
         if (rec > 0 && (!saved || saved.key !== streams.tracks[t].key)) neu = true;
       }
       if (neu) {
-        await rookhub('DELETE', uploadPath(up.uploadId)).catch(() => null);
-        up = await rookhub('POST', '/api/extension/videos/uploads', { json: body });
+        await rhLauf('DELETE', uploadPath(up.uploadId)).catch(() => null);
+        up = await rhLauf('POST', '/api/extension/videos/uploads', { json: body });
       }
       const tracksState = {};
       for (const t of trackNames) {
@@ -333,9 +370,9 @@
           const vtt = await vimeo(tt.url);
           const ohneBom = vtt.charCodeAt(0) === 0xFEFF ? vtt.slice(1) : vtt;
           if (!/^WEBVTT/.test(ohneBom) || vtt.length > 2 * 1024 * 1024) continue;
-          await rookhub('PUT', uploadPath(cur.uploadId) + '/subtitles?lang=' + encodeURIComponent(tt.lang), { text: vtt, contentType: 'text/vtt' });
+          await rhLauf('PUT', uploadPath(cur.uploadId) + '/subtitles?lang=' + encodeURIComponent(tt.lang), { text: vtt, contentType: 'text/vtt' });
         } catch (e) {
-          if (e && (e.code === 'auth' || e.code === 'provider_blocked')) throw e;
+          if (e && (e.code === 'auth' || e.code === 'provider_blocked' || e.code === 'cancelled')) throw e;
           /* Untertitel sind Kür — das Video geht trotzdem */
         }
       }
@@ -357,7 +394,7 @@
           if (uploadError) return;
           try {
             const ts = cur.tracks[t];
-            const r = await rookhub('PUT', uploadPath(cur.uploadId) + '/tracks/' + t + '?offset=' + ts.sent, { bytes });
+            const r = await rhLauf('PUT', uploadPath(cur.uploadId) + '/tracks/' + t + '?offset=' + ts.sent, { bytes });
             const rec = Number(r && r.received);
             ts.sent = Number.isFinite(rec) ? rec : ts.sent + bytes.length;
             cur.bytesSent = trackNames.reduce((s, x) => s + (cur.tracks[x].sent || 0), 0);
@@ -377,7 +414,6 @@
       pacer.start(startPos);   // Uhr ab Fortsetzung neu messen
       cur.loadedSec = startPos;
       cur.partsTotal = trackNames.reduce((s, t) => s + cur.tracks[t].parts, 0);
-      const abbruch = () => { if (cancel) throw Object.assign(new Error('cancelled'), { code: 'cancelled' }); };
 
       for (const step of order) {
         abbruch();
@@ -390,7 +426,7 @@
           abbruch();
           await tempo();
         }
-        while (backlog[step.track] >= MAX_UPLOAD_BACKLOG && !uploadError) await sleep(200);
+        while (backlog[step.track] >= MAX_UPLOAD_BACKLOG && !uploadError) { await sleep(200); abbruch(); }
         let part = streams.tracks[step.track].parts[step.index];
         let bytes;
         try {
@@ -428,7 +464,7 @@
       if (uploadError) throw uploadError;
       cur.phase = 'processing'; cur.etaSec = 0;
       await saveCur(st);
-      await rookhub('POST', uploadPath(cur.uploadId) + '/complete', { json: {} });
+      await rhLauf('POST', uploadPath(cur.uploadId) + '/complete', { json: {} });
       return pollDone(st, cur.uploadId);
     }
 
@@ -438,8 +474,8 @@
       await saveCur(st);
       while (now() - t0 < POLL_MAX_MS) {
         await sleep(POLL_MS);
-        if (cancel) throw Object.assign(new Error('cancelled'), { code: 'cancelled' });
-        const s = await rookhub('GET', uploadPath(uploadId));
+        abbruch();
+        const s = await rhLauf('GET', uploadPath(uploadId));
         if (s && s.state === 'done') return { videoId: s.videoId || null };
         if (s && s.state === 'failed') throw new Error('RookHub: ' + (s.error || 'processing failed'));
       }
@@ -488,22 +524,30 @@
             await reportProvider(item, p);
             break;
           }
-          if (code === 'cancelled' && (cancel === 'pause' || cancel === 'block')) {
+          // Was gilt: das zuletzt Verlangte. 'resume' = seit dem Anhalten wurde schon wieder „Fortsetzen" gedrückt.
+          const art = code !== 'cancelled' ? null : (!cancel || cancel === 'resume' ? fehler.grund : cancel);
+          if (art === 'pause' || art === 'block') {
             // Pause (v1.88.5): laufendes Video samt Upload-Kennung behalten, „Fortsetzen" lädt dort weiter. 'block' (v1.88.6):
             // das Einlesen auf der Kursseite hat eine unerwartete Antwort bekommen — Grund steht schon im Zustand.
-            const grund = cancel === 'block' ? null : 'paused';
-            await mutate((s) => { s.current = st.current; s.running = false; if (grund) s.stopReason = grund; });
+            let weiter = false;
+            await mutate((s) => {
+              s.current = st.current;
+              if (cancel === 'resume') { weiter = true; return; }
+              s.running = false;
+              if (art === 'pause') s.stopReason = 'paused';
+            });
             cancel = null;
+            if (weiter) continue;
             break;
           }
-          if ((code === 'auth' || code === 'not_connected') && (!cancel || cancel === 'pause')) {
+          if ((code === 'auth' || code === 'not_connected') && (!cancel || cancel === 'pause' || cancel === 'resume')) {
             // Token ungültig/nicht verbunden (v1.89.0): wie Pause — das laufende Video samt Upload-Stand behalten. Nach dem
             // Erneuern im Popup macht „Fortsetzen" genau dort weiter (bis v1.88.8 landete es bei den Fehlgeschlagenen).
             await mutate((s) => { s.current = st.current; s.running = false; s.stopReason = code; });
             cancel = null;
             break;
           }
-          if (code === 'cancelled' && st.current.uploadId) await rookhub('DELETE', uploadPath(st.current.uploadId)).catch(() => null);
+          if (code === 'cancelled' && st.current.uploadId) await rookhub('DELETE', uploadPath(st.current.uploadId), { einmal: true, timeoutMs: SIDE_TIMEOUT_MS }).catch(() => null);
           const alle = cancel === 'all';
           await mutate((s) => {
             s.current = null;
@@ -593,12 +637,11 @@
       if (!force && c && c.who === who && now() < c.until) return { available: !!c.available, reason: c.reason };
       let reason = 'error';
       try {
-        const res = await env.fetch(base + '/api/extension/videos/known', {
+        const [res, text] = await abruf(base + '/api/extension/videos/known', {
           method: 'POST', credentials: 'omit',
           headers: { Authorization: 'Bearer ' + cfg.token, Accept: 'application/json', 'Content-Type': 'application/json' },
           body: JSON.stringify({ source: 'chessly', vimeoIds: [] }),
-        });
-        const text = await res.text().catch(() => '');
+        }, { timeoutMs: SIDE_TIMEOUT_MS }, async (x) => [x, await x.text().catch(() => '')]);
         let data = null;
         try { data = text ? JSON.parse(text) : null; } catch (e) { data = null; }
         if (res.ok) reason = 'ok';
@@ -639,7 +682,7 @@
       if (a === 'state') { await wake(); return Object.assign(await load(), { busy }); }   // Popup/Leiste wecken einen liegengebliebenen Lauf
       if (a === 'cancel' || a === 'cancelAll') {
         const st = await mutate((s) => { if (a === 'cancelAll') s.queue = []; else return false; });
-        if (busy && st.current) cancel = a === 'cancelAll' ? 'all' : 'current';
+        if (busy && st.current) halteAn(a === 'cancelAll' ? 'all' : 'current');
         else if (st.current) {   // Worker war weg: Stand ohne Lauf aufräumen
           if (st.current.uploadId) await rookhub('DELETE', uploadPath(st.current.uploadId)).catch(() => null);
           await mutate((s) => { s.current = null; });
@@ -648,7 +691,7 @@
       }
       if (a === 'pause') {   // v1.88.5: anhalten, nichts verwerfen (Fortsetzen = resume)
         const st = await mutate((s) => { if (!(s.current || s.queue.length)) return false; s.running = false; s.stopReason = 'paused'; });
-        if (busy && st.current) cancel = 'pause';
+        if (busy && st.current) halteAn('pause');
         return load();
       }
       // Warteschlange bearbeiten (v1.88.8, Popup „▸ Warteschlange"): einzelnen Eintrag entfernen bzw. als Nächstes vorziehen,
@@ -690,7 +733,7 @@
           s.block = { host: String(p.host || '').slice(0, 100), status: Number(p.status) || null, reason: p.reason ? String(p.reason).slice(0, 20) : null, at: now(),
             resumeAfter: Number(p.retryAfterSec) > 0 ? now() + Number(p.retryAfterSec) * 1000 : null };
         });
-        if (busy && st.current) cancel = 'block';
+        if (busy && st.current) halteAn('block');
         await reportProvider({ source: msg.source, vimeoId: '', courseId: msg.courseId }, p);
         return load();
       }
@@ -706,6 +749,7 @@
           if (s.block && s.block.resumeAfter && now() < s.block.resumeAfter) { verweigert = true; return false; }
           if (!(s.queue.length || s.current)) return false;
           s.running = true; s.stopReason = null; s.block = null; s.failStreak = 0; los = true;
+          if (cancel === 'pause' || cancel === 'block') cancel = 'resume';   // der Lauf hält noch an → er macht gleich weiter
         });
         if (verweigert) return Object.assign(st, { resumeRefused: true });
         if (los) run();

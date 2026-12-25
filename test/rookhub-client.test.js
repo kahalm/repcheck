@@ -288,3 +288,25 @@ test('Nicht vorübergehend: 200 mit HTML (falsche Adresse), 400, 500 und Clients
   await assert.rejects(Rookhub.create({ t, chrome }).request('/api/extension/repertoires'));
   assert.strictEqual(gesendet.length, 1);
 });
+
+test('storedCoursePgn: gleicher Hash → kein PGN über die Leitung; anderer Stand, ältere Instanz und „noch nichts"', async () => {
+  const pgn = '1. e4 *\n', neu = '1. d4 *\n';
+  const gefragt = [];
+  const client = (antwort) => {
+    gefragt.length = 0;
+    return Rookhub.create({ t: (k) => k, auth: 'import', chrome: { storage: { local: { get: (k, cb) => cb({ rookhubConfig: { url: 'https://rh.test', token: 'rkh_x' } }), set: (o, cb) => cb && cb() } },
+      runtime: { id: 'x', lastError: null, sendMessage: (m, cb) => {
+        gefragt.push(m.url.replace('https://rh.test/api/extension/course-import?source=chessly&courseId=', ''));
+        cb({ ok: true, status: 200, body: antwort(/meta=true/.test(m.url)) });
+      } } } });
+  };
+  const hash = await Rookhub.sha256Hex(pgn);
+  assert.strictEqual(await client(() => ({ found: true, hash })).storedCoursePgn('chessly', 'a b', pgn), pgn);
+  assert.deepStrictEqual(gefragt, ['a%20b&meta=true']);
+  assert.strictEqual(await client((meta) => (meta ? { found: true, hash: 'anders' } : { found: true, pgn: neu })).storedCoursePgn('chessly', 'k', pgn), neu);
+  assert.deepStrictEqual(gefragt, ['k&meta=true', 'k']);
+  assert.strictEqual(await client(() => ({ found: true, pgn: neu })).storedCoursePgn('chessly', 'k', pgn), neu);
+  assert.deepStrictEqual(gefragt, ['k&meta=true'], 'ältere Instanz: PGN kommt gleich mit');
+  assert.strictEqual(await client(() => ({ found: false })).storedCoursePgn('chessly', 'k'), '');
+  assert.deepStrictEqual(gefragt, ['k']);
+});

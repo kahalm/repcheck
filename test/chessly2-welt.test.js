@@ -352,3 +352,33 @@ test('Alle Kurse holen nimmt die Nicht-Eröffnungskurse dazu (als Kurs, Eröffnu
   assert.deepStrictEqual(p.map((x) => [x.courseId, x.target || null]), [[C1, null], [C2, null], [LC, 'course']]);
   assert.match(st.status, /3 Kurse geprüft: 3 geholt/);
 });
+
+test('anderer Tab: was RookHub zwischen Lesen und Senden dazubekommt, bleibt beim Senden erhalten', async () => {
+  const fremd = '5a000000-0000-4000-8000-000000000009';
+  let stand = '';
+  const w = welt({
+    rookhub: (m) => {
+      if (m.method === 'GET') return { ok: true, status: 200, body: stand ? { found: true, pgn: stand } : { found: false } };
+      if (/course-import$/.test(m.url)) stand = JSON.parse(m.body).pgn;
+      return null;
+    },
+    chessly: (url) => { if (url.endsWith(S[2] + '/comments')) stand = '[Event "The Grunfeld Defense"]\n[ChesslyLessonId "' + fremd + '"]\n[ChesslyLine "1"]\n\n1. b3 *\n'; return null; },
+  });
+  w.send('crawl');
+  const st = await w.fertig();
+  assert.strictEqual(st.ok, true, st.status);
+  for (const id of [fremd, S[0], S[2]]) assert.ok(stand.includes(id), id);
+});
+
+test('„Alle Kurse holen": eine unerwartete Antwort vor dem ersten Kurs geht mit einer gültigen Kurs-Kennung an RookHub', async () => {
+  for (const pfad of ['/users/current/access', '/openings/courses']) {
+    const w = welt({ pfad: '/home', chessly: (u) => (u === B + pfad ? { status: 403, text: '{"message":"Forbidden"}' } : null) });
+    w.send('crawlAll');
+    assert.strictEqual((await w.fertig()).ok, false);
+    const mb = JSON.parse(w.rookhub.find((m) => /unexpected-response$/.test(m.url)).body);
+    assert.strictEqual(typeof mb.courseId, 'string');
+    assert.match(mb.courseId, /^[A-Za-z0-9][A-Za-z0-9_-]{0,99}$/);   // Muster aus RookHub (ExternalCourseImportService)
+    assert.strictEqual(mb.courseName, null);
+    assert.strictEqual(w.store.rcChesslyCrawlAlert.courseId, null);
+  }
+});

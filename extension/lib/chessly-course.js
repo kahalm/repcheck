@@ -26,6 +26,8 @@
 (function (root) {
   'use strict';
 
+  const Cc = root.RepCheckChesscomCourse || (typeof require === 'function' ? require('./chesscom-course.js') : null);
+
   const API_ORIGIN = 'https://cag.chessly.com';
   const SITE_ORIGIN = 'https://old.chessly.com';
   const START_FEN = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
@@ -312,6 +314,56 @@
     return { G, rootId, startFen, drill: lm.kind === 'DrillAndPractice', ende, endKommentar: (id) => (id === ende ? end : null), kinder };
   }
 
+  /**
+   * Graph als EINE Partie mit Varianten (Musterpartien, auch chessly.com 2.0): ab `start` ({ id, fen }) ist die erste noch nicht
+   * geschriebene Kante jeder Stellung die Fortsetzung, die übrigen werden Varianten. Jede Stellung wird einmal ausgeführt;
+   * eine Linie belegt ihren ganzen Weg, BEVOR ihre Varianten an die Reihe kommen — mündet eine Variante durch Zugumstellung in
+   * sie, endet die Variante mit dem mündenden Zug und nicht die Linie. Züge zurück auf den eigenen Weg (Schleifen) fallen weg.
+   * kinder(k, aufDemWeg) → { out: [{ id, san, fen }], verworfen }, kommentar(k) → Text. Ergebnis: { tokens, moves, skipped }.
+   */
+  function gameWithVariations(start, kinder, kommentar) {
+    const res = { moves: 0, skipped: 0 };
+    const belegt = new Set([start.id]);
+    const linie = (von, vorfahren, zeigen) => {
+      const schritte = [];
+      const auf = new Set(vorfahren);
+      for (let k = von; ;) {
+        const { out: ks, verworfen } = kinder(k, auf);
+        res.skipped += verworfen;
+        if (!ks.length) break;
+        const weiter = ks.find((x) => !belegt.has(x.id));
+        const zug = weiter || ks[0];
+        schritte.push({ fen: k.fen, zug, neben: ks.filter((x) => x !== zug), muendet: !weiter });
+        if (!weiter) break;
+        belegt.add(zug.id); auf.add(zug.id);
+        k = zug;
+      }
+      const out = [];
+      const weg = new Set(vorfahren);
+      let z = zeigen;
+      for (const s of schritte) {
+        out.push(zugText(s.fen, s.zug.san, z)); res.moves++; z = false;
+        const c = s.muendet ? '' : kommentar(s.zug);
+        if (c) { out.push('{ ' + c + ' }'); z = true; }
+        for (const v of s.neben) {
+          const vt = [zugText(s.fen, v.san, true)]; res.moves++;
+          if (!belegt.has(v.id)) {
+            belegt.add(v.id);
+            const vc = kommentar(v);
+            if (vc) vt.push('{ ' + vc + ' }');
+            vt.push(...linie(v, new Set(weg).add(v.id), !!vc));
+          }
+          out.push('(' + vt.join(' ') + ')');
+          z = true;
+        }
+        weg.add(s.zug.id);
+      }
+      return out;
+    };
+    res.tokens = linie(start, new Set([start.id]), true);
+    return res;
+  }
+
   function kopfzeilen(paare) {
     return paare.filter(([, v]) => v !== '' && v != null).map(([k, v]) => '[' + k + ' "' + headerValue(v) + '"]').join('\n');
   }
@@ -352,37 +404,14 @@
     const typ = model ? 'ModelGame' : (g.drill ? 'Drill' : 'Study');
 
     if (model) {
-      const tokens = wurzelK ? ['{ ' + wurzelK + ' }'] : [];
-      const weg = new Set([g.rootId]);
-      const linie = (id, fen, zeigen, out) => {
-        let aktId = id, aktFen = fen, z = zeigen;
-        for (;;) {
-          const { out: ks, verworfen } = g.kinder(aktId, aktFen, weg);
-          res.skipped += verworfen;
-          if (!ks.length) return;
-          const [haupt, ...neben] = ks;
-          out.push(zugText(aktFen, haupt.san, z)); res.moves++; z = false;
-          const hk = nodeComment(haupt.node, g.endKommentar(haupt.id));
-          if (hk) { out.push('{ ' + hk + ' }'); z = true; }
-          for (const v of neben) {
-            const vt = [zugText(aktFen, v.san, true)]; res.moves++;
-            const vk = nodeComment(v.node, g.endKommentar(v.id));
-            if (vk) vt.push('{ ' + vk + ' }');
-            weg.add(v.id);
-            linie(v.id, v.fen, !!vk, vt);
-            out.push('(' + vt.join(' ') + ')');
-            z = true;
-          }
-          weg.add(haupt.id);
-          aktId = haupt.id; aktFen = haupt.fen;
-        }
-      };
-      linie(g.rootId, g.startFen, true, tokens);
+      const p = gameWithVariations({ id: g.rootId, fen: g.startFen }, (k, auf) => g.kinder(k.id, k.fen, auf), (k) => nodeComment(k.node, g.endKommentar(k.id)));
+      const tokens = (wurzelK ? ['{ ' + wurzelK + ' }'] : []).concat(p.tokens);
+      res.moves += p.moves; res.skipped += p.skipped;
       const kopf = grundKopf(o).concat([
         ['Round', o.pos != null ? String(o.pos) : ''],
         ['White', name], ['Black', MODEL_CHAPTER], ['Result', '*'],
         [ID_TAG, lessonId], ['ChesslyLessonType', typ],
-      ], setup);
+      ], Cc.partialHeader(res), setup);
       res.games.push({ lessonId, line: 1, model: true, key: null, pgn: kopfzeilen(kopf) + '\n\n' + (tokens.length ? tokens.join(' ') + ' ' : '') + '*' });
       return res;
     }
@@ -428,7 +457,7 @@
         ['White', viele ? name + ' · Line ' + gm.line : name],
         ['Black', o.moduleName || ''], ['Result', '*'],
         [ID_TAG, lessonId], [LINE_TAG, String(gm.line)], ['ChesslyLessonType', typ],
-      ], setup);
+      ], Cc.partialHeader(res), setup);
       gm.pgn = kopfzeilen(kopf) + '\n\n' + (gm.tokens.length ? gm.tokens.join(' ') + ' ' : '') + '*';
       delete gm.tokens; delete gm.fenStart;
     }
@@ -469,11 +498,14 @@
     return start + '|' + sans.join(' ');
   }
 
-  /** Ids der Lektionen, die ein (in RookHub gespeichertes) Kurs-PGN schon abdeckt (eigene Partien + ChesslyAlsoIn). */
+  /**
+   * Ids der Lektionen, die ein (in RookHub gespeichertes) Kurs-PGN schon abdeckt (eigene Partien + ChesslyAlsoIn). Eine Lektion,
+   * die eine ältere Fassung des Lesers nur unvollständig lesen konnte, zählt nicht.
+   */
   function lessonIdsInPgn(pgn) {
     const ids = new Set();
     for (const gm of splitGames(pgn)) {
-      const id = tagOf(gm, ID_TAG);
+      const id = Cc.isOutdatedPartial(gm) ? null : tagOf(gm, ID_TAG);
       if (id) ids.add(lower(id));
       const also = tagOf(gm, ALSO_TAG);
       if (also) for (const x of also.split(/[\s,]+/)) if (x) ids.add(lower(x));
@@ -544,7 +576,8 @@
 
   /**
    * Alter Stand + neu geholte Lektionen → ein PGN, ohne doppelte Linien. `fresh` = [{ lessonId, games: [{ pgn }] }]; eine
-   * neu geholte Lektion ersetzt alle alten Partien dieser Lektion. Reihenfolge = `order` (Lektions-Ids in Kursreihenfolge),
+   * neu geholte Lektion ersetzt alle alten Partien dieser Lektion — außer sie ist unvollständig gelesen und die alte (im selben
+   * Format) nicht. Reihenfolge = `order` (Lektions-Ids in Kursreihenfolge),
    * innerhalb der Lektion nach [ChesslyLine]; Unbekanntes danach in alter Reihenfolge.
    * Doppelte Linien (dieselbe Zugfolge ab derselben Stellung, oder eine Linie, die ganz in einer längeren steckt — Drills
    * wiederholen meist die Linien der Study) fallen weg; die Lektion der weggefallenen Linie steht dann in [ChesslyAlsoIn]
@@ -559,7 +592,14 @@
     const eintraege = [];
     const vorher = new Map();
     let alt = 0;
-    for (const gm of splitGames(existingPgn)) {
+    const vorhanden = splitGames(existingPgn);
+    for (const [lid, games] of neu) {
+      if (!games.some((gm) => Cc.partialVersionOf(gm) != null)) continue;
+      const alte = vorhanden.filter((gm) => lower(tagOf(gm, ID_TAG) || '') === lid);
+      const format = (gm) => tagOf(gm, 'ChesslyFormat') || '';
+      if (alte.length && alte.every((gm) => Cc.partialVersionOf(gm) == null && format(gm) === format(games[0]))) neu.delete(lid);
+    }
+    for (const gm of vorhanden) {
       const id = tagOf(gm, ID_TAG);
       const lid = id ? lower(id) : null;
       if (lid && neu.has(lid)) {
@@ -615,7 +655,7 @@
   const api = {
     API_ORIGIN, SITE_ORIGIN, START_FEN, ID_TAG, ALSO_TAG, LINE_TAG, ORDER_TAG, MODEL_CHAPTER, MAX_LINES, ENDPOINTS, MOVE_TYPES,
     courseFromPath, isUuid, classifyUrl, lessonUrl, licensesUrl, courseDataUrl, parseLicenses, parseCourse, kindOf,
-    isModelGame, lessonMoves, checkResponse, marks, nodeComment, cleanText, lessonToGames, splitGames, lineKeyOf,
+    isModelGame, lessonMoves, checkResponse, marks, nodeComment, cleanText, gameWithVariations, lessonToGames, splitGames, lineKeyOf,
     lessonIdsInPgn, mergeCoursePgn,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;

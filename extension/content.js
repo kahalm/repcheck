@@ -234,6 +234,13 @@
     syncSaveButton();
   }
 
+  // Steht noch die geprüfte Partie da? chess.com und lichess wechseln ohne Neuladen. Dazugekommene Züge (die Seite lädt nach,
+  // am Analysebrett weitergezogen) stören nicht: die geprüften müssen der Anfang der jetzigen sein.
+  function stillSameGame(checked) {
+    const now = getGameMoves();
+    return checked.every((san, i) => now[i] === san);
+  }
+
   async function runCheck() {
     if (!isReviewPage()) return;
     const gameMoves = getGameMoves();
@@ -244,6 +251,12 @@
     const key = gameMoves.join('\x00');
     if (key === lastGameMovesKey) return;
     lastGameMovesKey = key;
+    // Nach jedem Warten: Partie gewechselt → nichts zeigen (die Markierung ginge nach Zugnummer in die neue Zugliste).
+    const discard = () => {
+      if (stillSameGame(gameMoves)) return false;
+      if (lastGameMovesKey === key) lastGameMovesKey = '';
+      return true;
+    };
 
     // Token ODER Gast (loadRookhubConfig, v1.85.0).
     const cfg = await loadRookhubConfig().catch(() => null);
@@ -251,7 +264,9 @@
       try {
         // Ein Gastprofil hat keine Plattform-Namen, die Spieler nuetzen dort nichts: gar nicht erst holen und senden.
         const players = cfg.guest ? null : await getGamePlayers();
+        if (discard()) return;
         const analysis = await rookhubAnalyzeGame(cfg, gameMoves, { players });
+        if (discard()) return;
         // Leerzustand (v1.85.0): kein für die Prüfung markiertes Repertoire (code 'no_repertoire', ältere RookHub:
         // repertoireFileCount 0). Ein lokales Set greift dann wie bisher; sonst statt des ✗ eine bleibende Karte mit
         // den Wegen zu einem Repertoire (Popup). Kein Netz, kein Token, sonstige Fehler bleiben beim ✗-Tooltip.
@@ -269,6 +284,7 @@
         }
       } catch (e) {
         console.warn('[RepertoireChecker] RookHub analyze failed:', e);
+        if (discard()) return;
         if (!repertoirePositions) {
           flagCheckFailed(t('status.error', { error: e.message }));
           return;
@@ -277,6 +293,7 @@
       }
     }
 
+    if (discard()) return;
     if (!repertoirePositions) {
       flagCheckFailed(t('check.noRepertoire'));
       return;

@@ -9,6 +9,7 @@ const test = require('node:test');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
+const vm = require('node:vm');
 const Rookhub = require('../extension/lib/rookhub-client.js');
 
 const ROOT = path.join(__dirname, '..');
@@ -117,6 +118,45 @@ test('Import-Client nimmt den Gast-Token; 401 → Gast verwerfen, EINMAL neu anl
     ['/api/extension/guest', null],
     ['/api/extension/course-import', 'Bearer rkh_gast2'],
   ]);
+  assert.strictEqual(storage.rookhubGuest.token, 'rkh_gast2');
+});
+
+test('Zwei Kurs-Tabs merken gleichzeitig, dass der Gast nicht mehr gilt: der Worker legt nur EIN neues Konto an', async () => {
+  const storage = { rcGuestConsent: 'granted', rcInstallId: 'x', rookhubGuest: { url: 'https://rookhub.org', token: 'rkh_gast1', tokenId: 41 } };
+  const listeners = [];
+  const nop = { addListener() {} };
+  let n = 1;
+  const angelegt = [], kurse = [];
+  const speicher = fakeChrome(storage, () => null).chrome.storage;
+  const ctx = vm.createContext({ URL, atob, navigator: { userAgent: 'test' }, console, Date, setTimeout, clearTimeout,
+    chrome: {
+      runtime: { id: 'repcheck-test', lastError: null, onMessage: { addListener: (f) => listeners.push(f) }, onInstalled: nop, getURL: (x) => 'chrome-extension://x/' + x },
+      tabs: { onUpdated: nop, onRemoved: nop }, action: { setBadgeText() {}, setBadgeBackgroundColor() {} }, storage: speicher,
+    },
+    fetch: async (url, init) => {
+      const antwort = (status, body) => ({ ok: status < 300, status, text: async () => JSON.stringify(body) });
+      await new Promise((r) => setTimeout(r, 5));
+      if (/\/extension\/guest$/.test(url)) { angelegt.push(url); return antwort(200, GAST(++n).body); }
+      if (init.headers.Authorization === 'Bearer rkh_gast1') return antwort(401, null);
+      kurse.push(init.headers.Authorization);
+      return antwort(200, { created: true });
+    } });
+  vm.runInContext(lies('extension/background.js'), ctx);
+  const seite = () => {
+    // Eigener Client je Seite (eigener Modulzustand), derselbe Speicher und derselbe Worker.
+    const datei = require.resolve('../extension/lib/rookhub-client.js');
+    const alt = require.cache[datei];
+    delete require.cache[datei];
+    const R = require(datei);
+    require.cache[datei] = alt;
+    const chrome = { storage: speicher, runtime: { id: 'repcheck-test', lastError: null,
+      sendMessage: (msg, cb) => { for (const f of listeners) if (f(msg, { id: 'repcheck-test' }, cb) === true) return; } } };
+    return R.create({ t, chrome, auth: 'import' });
+  };
+  const holen = (c, id) => c.request('/api/extension/course-import', { method: 'POST', body: { source: 'chessly', courseId: id, pgn: '1. e4 *' } });
+  await Promise.all([holen(seite(), 'a'), holen(seite(), 'b')]);
+  assert.strictEqual(angelegt.length, 1);
+  assert.deepStrictEqual(kurse, ['Bearer rkh_gast2', 'Bearer rkh_gast2']);
   assert.strictEqual(storage.rookhubGuest.token, 'rkh_gast2');
 });
 

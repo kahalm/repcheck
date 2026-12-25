@@ -45,6 +45,10 @@ RookHub. Ausführlich: `docs/video-archiv.md`. Kurz:
   Chessable-Kursübersicht. Popup: Karte fürs laufende Video (Balken, „11 % · 176 MB · 1080p“, Restzeit, Pause/Abbrechen),
   Live-Zeile „Warteschlange: N · gesichert: M“, „Meine Videos ↗“ (`/my-videos`, nur mit Konto). Neue Worker-Aktion
   `pause` (behält laufendes Video samt Upload-Kennung, `stopReason: 'paused'`, weiter mit `resume`).
+  Pause und Abbrechen wirken sofort, auch während einer Anfrage oder einer Wartezeit: jede Anfrage des Laufs geht über `abruf`
+  (AbortController), `halteAn` bricht die laufenden ab (Fehlercode `cancelled`, keine Wiederholung). „Fortsetzen", bevor der Lauf
+  steht, nimmt das Anhalten zurück. Ohne Antwort endet jede Anfrage nach `FETCH_TIMEOUT_MS` (5 min; Meldung, Aufräumen und
+  Fähigkeits-Abfrage 30 s), danach höchstens ein zweiter Versuch.
   Sonst im Popup: ⚙ oben rechts, Chessable-Token nur noch als „Chessable-Token ✓“ in der Statuszeile (Kopieren in den
   Einstellungen), Prüfen als großer Knopf, Repertoires eingeklappt (`rcRepOpen`, „K doppelt“, gleiche Titel inkl.
   „Titel (2)“ als „×n“, Link zur RookHub-Repertoire-Seite, nichts wird gelöscht), Import-Ziel als Segment-Umschalter,

@@ -95,7 +95,7 @@ function welt(opts) {
 const trees = (w) => w.chessly.filter((c) => /\/tree$/.test(c.url)).map((c) => kursVon(c.url));
 const rhGets = (w) => w.rookhub.filter((m) => m.method === 'GET').length;
 
-test('55 Kurse: nichts vervielfacht sich, je Kurs ein GET und ein POST, Kursstrukturen nicht festgehalten, Stand am Ende weg', async () => {
+test('55 Kurse: nichts vervielfacht sich, je Kurs zwei GET (vor dem Holen, vor dem Senden) und ein POST, Kursstrukturen nicht festgehalten, Stand am Ende weg', async () => {
   const w = welt();
   const vorher = w.zahl();
   w.send('crawlAll');
@@ -103,7 +103,7 @@ test('55 Kurse: nichts vervielfacht sich, je Kurs ein GET und ein POST, Kursstru
   assert.strictEqual(st.ok, true, st.status);
   assert.match(st.status, /55 Kurse geprüft: 55 geholt/);
   assert.deepStrictEqual(w.zahl(), vorher, 'keine neuen Listener während des Laufs');
-  assert.strictEqual(rhGets(w), N);
+  assert.strictEqual(rhGets(w), 2 * N);
   assert.strictEqual(w.rookhub.filter((m) => m.method === 'POST' && /course-import$/.test(m.url)).length, N);
   // Nachrichten an den Worker bleiben klein: das gesendete PGN je Kurs, nie das aller Kurse.
   const groesste = Math.max(...w.rookhub.map((m) => (m.body || '').length));
@@ -135,7 +135,7 @@ test('Abbruch bei Kurs 34 → Fortsetzen überspringt 33 Kurse ohne Abruf, Kurs 
   const st2 = await w2.fertig();
   assert.strictEqual(st2.ok, true, st2.status);
   assert.deepStrictEqual(trees(w2), Array.from({ length: N - 33 }, (_, i) => i + 33), 'nur ab Kurs 34 ein /tree');
-  assert.strictEqual(rhGets(w2), N - 33, 'kein RookHub-GET für die 33 fertigen Kurse');
+  assert.strictEqual(rhGets(w2), 2 * (N - 33), 'kein RookHub-GET für die 33 fertigen Kurse');
   const studyAbrufe = w2.chessly.filter((c) => /\/moves$/.test(c.url)).map((c) => c.url);
   assert.ok(!studyAbrufe.some((u) => u.includes(SID[33][0])), 'die schon gesicherte Study von Kurs 34 nicht erneut');
   assert.ok(studyAbrufe.some((u) => u.includes(SID[33][1])));
