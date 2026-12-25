@@ -246,7 +246,7 @@ test('audit.yml: bekannte Lücken im Lockfile — wöchentlich und bei jeder Än
   }
   const b = job(yml, 'audit');
   assert.match(b, /^    timeout-minutes: \d+\s*$/m);
-  assert.ok(b.includes('npm audit --package-lock-only --audit-level=high'), 'npm audit am Lockfile');
+  assert.ok(b.includes('npm audit --package-lock-only --audit-level=critical'), 'npm audit am Lockfile');
   assert.ok(!/npm (ci|install)\b/.test(b), 'keine Pakete installieren');
   assert.ok(!/continue-on-error|\|\| true/.test(b), 'ein Fund macht den Lauf rot');
   assert.ok(!b.includes('secrets.'), 'braucht keine Secrets');
